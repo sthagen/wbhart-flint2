@@ -29,14 +29,17 @@
 #include "t-gamma_taylor.c"
 #include "t-gamma_taylor_tab.c"
 #include "t-gamma_upper_fmpq.c"
+#include "t-gamma_upper_fmpq_jet.c"
 #include "t-gamma_upper_integration.c"
 #include "t-gamma_upper_sum_rs.c"
+#include "t-integrate_exp_log.c"
 #include "t-legendre_p_ui_asymp.c"
 #include "t-legendre_p_ui.c"
 #include "t-legendre_p_ui_deriv_bound.c"
 #include "t-legendre_p_ui_one.c"
 #include "t-legendre_p_ui_rec.c"
 #include "t-legendre_p_ui_root.c"
+#include "t-legendre_p_ui_root_methods.c"
 #include "t-legendre_p_ui_zero.c"
 #include "t-lgamma.c"
 #include "t-rising_ui.c"
@@ -69,14 +72,17 @@ test_struct tests[] =
     TEST_FUNCTION(arb_hypgeom_gamma_taylor),
     TEST_FUNCTION(arb_hypgeom_gamma_taylor_tab),
     TEST_FUNCTION(arb_hypgeom_gamma_upper_fmpq),
+    TEST_FUNCTION(arb_hypgeom_gamma_upper_fmpq_jet),
     TEST_FUNCTION(arb_hypgeom_gamma_upper_integration),
     TEST_FUNCTION(arb_hypgeom_gamma_upper_sum_rs),
+    TEST_FUNCTION(arb_hypgeom_integrate_exp_log),
     TEST_FUNCTION(arb_hypgeom_legendre_p_ui_asymp),
     TEST_FUNCTION(arb_hypgeom_legendre_p_ui),
     TEST_FUNCTION(arb_hypgeom_legendre_p_ui_deriv_bound),
     TEST_FUNCTION(arb_hypgeom_legendre_p_ui_one),
     TEST_FUNCTION(arb_hypgeom_legendre_p_ui_rec),
     TEST_FUNCTION(arb_hypgeom_legendre_p_ui_root),
+    TEST_FUNCTION(arb_hypgeom_legendre_p_ui_root_methods),
     TEST_FUNCTION(arb_hypgeom_legendre_p_ui_zero),
     TEST_FUNCTION(arb_hypgeom_lgamma),
     TEST_FUNCTION(arb_hypgeom_rising_ui),

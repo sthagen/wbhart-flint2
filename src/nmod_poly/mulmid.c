@@ -14,6 +14,7 @@
 #include "nmod.h"
 #include "nmod_vec.h"
 #include "nmod_poly.h"
+#include "impl.h"
 
 /*
     After trimming, the middle product computes nhi - nlo coefficients from
@@ -25,49 +26,61 @@
     moduli where mul has KS variants in between; otherwise classical is
     used, or KS for small moduli and outputs much longer than len2.
 */
-void
-_nmod_poly_mulmid(nn_ptr res, nn_srcptr poly1, slong len1,
+int
+_nmod_poly_mulmid_want_fft_small(slong len2, slong m, nmod_t mod)
+{
+#if FLINT_HAVE_FFT_SMALL
+    slong s = FLINT_MIN(len2, m);
+    slong l = FLINT_MAX(len2, m);
+    slong bits = NMOD_BITS(mod);
+
+    /* fft_mul_tab is the crossover of mul with KS, KS2 and KS4; with
+       classical as the alternative, fft_small is better from about 100
+       for 9-15 bits and from 32 bits (22-31 bits: the table is kept) */
+    return _nmod_poly_mullow_want_fft_small(l, s, l + s - 1, 0, mod)
+            || (((bits >= 9 && bits <= 15) || bits >= 32)
+                && FLINT_MIN(l, 2 * s) >= 100);
+#else
+    (void) len2;
+    (void) m;
+    (void) mod;
+    return 0;
+#endif
+}
+
+/* the dispatch after the IFMA kernel and the Karatsuba (see impl.h) */
+FLINT_STATIC_NOINLINE void
+_nmod_poly_mulmid_other(nn_ptr res, nn_srcptr poly1, slong len1,
                             nn_srcptr poly2, slong len2, slong nlo, slong nhi, nmod_t mod)
 {
-    slong t, m;
-#if FLINT_HAVE_FFT_SMALL
-    slong s, l, bits;
-#endif
+    slong m;
+    int rows;
 
-    len1 = FLINT_MIN(len1, nhi);
-    len2 = FLINT_MIN(len2, nhi);
-
-    /* drop the low coefficients that no output coefficient uses */
-    t = nlo - (len2 - 1);
-    if (t > 0)
-    {
-        poly1 += t;
-        len1 -= t;
-        nlo -= t;
-        nhi -= t;
-    }
-
-    t = nlo - (len1 - 1);
-    if (t > 0)
-    {
-        poly2 += t;
-        len2 -= t;
-        nlo -= t;
-        nhi -= t;
-    }
-
-    /* longer operand first: fft_small reads the second length */
-    if (len1 < len2)
-    {
-        FLINT_SWAP(nn_srcptr, poly1, poly2);
-        FLINT_SWAP(slong, len1, len2);
-    }
+    /* trim, longer operand first (fft_small reads the second length) */
+    _nmod_poly_mulmid_trim(&poly1, &len1, &poly2, &len2, &nlo, &nhi);
 
     m = nhi - nlo;
 
+    /* rows (see impl.h), with twice the ratio of full and low products:
+       here every dot product has len2 terms, while theirs are shorter near
+       the ends; full products go to _nmod_poly_mul, which has its own rule */
+    rows = m >= NMOD_VEC_SIMD_MIN_LEN && !(nlo == 0 && nhi == len1 + len2 - 1)
+            && _nmod_poly_want_rows(_nmod_poly_mulmid_rows_min_len(len1, len2, nlo, nhi),
+                                    len2, 2 * _NMOD_POLY_ROWS_RATIO(mod), mod)
+            && !(poly1 == poly2 && len1 == len2);
+
     if (len2 <= 5 || m <= 5)
     {
-        _nmod_poly_mulmid_classical(res, poly1, len1, poly2, len2, nlo, nhi, mod);
+        /* with NEON the rows in one word come first: on the M4 they beat
+           the rows by 1.3-1.7x for len2 = 3 to 5 (Nov 2026) */
+        if (rows && !(_NMOD_POLY_NEON && _nmod_poly_mulmid_want_one_word(len2, m, mod)))
+            _nmod_poly_mulmid_rows(res, poly1, len1, poly2, len2, nlo, nhi, mod);
+        else if (_nmod_poly_mulmid_want_one_word(len2, m, mod)
+                 && !(nlo == 0 && nhi == len1 + len2 - 1)
+                 && !(poly1 == poly2 && len1 == len2))
+            _nmod_poly_mulmid_rows_one_word(res, poly1, len1, poly2, len2, nlo, nhi, mod);
+        else
+            _nmod_poly_mulmid_classical(res, poly1, len1, poly2, len2, nlo, nhi, mod);
         return;
     }
 
@@ -77,26 +90,36 @@ _nmod_poly_mulmid(nn_ptr res, nn_srcptr poly1, slong len1,
         return;
     }
 
-#if FLINT_HAVE_FFT_SMALL
-    s = FLINT_MIN(len2, m);
-    l = FLINT_MAX(len2, m);
-    bits = NMOD_BITS(mod);
+    /* rows in one word (see impl.h), in place of the rows, the classical
+       code, KS and fft_small */
+    if (_nmod_poly_mulmid_want_one_word(len2, m, mod)
+            && !(poly1 == poly2 && len1 == len2))
+    {
+        _nmod_poly_mulmid_rows_one_word(res, poly1, len1, poly2, len2, nlo, nhi, mod);
+        return;
+    }
 
-    /* fft_mul_tab is the crossover of mul with KS, KS2 and KS4; with
-       classical as the alternative, fft_small is better from about 100
-       for 9-15 bits and from 32 bits (22-31 bits: the table is kept) */
-    if (_nmod_poly_mullow_want_fft_small(l, s, l + s - 1, 0, mod)
-            || (((bits >= 9 && bits <= 15) || bits >= 32)
-                && FLINT_MIN(l, 2 * s) >= 100))
+#if FLINT_HAVE_FFT_SMALL
+    if (_nmod_poly_mulmid_want_fft_small(len2, m, mod))
     {
         _nmod_poly_mulmid_fft_small(res, poly1, len1, poly2, len2, nlo, nhi, mod);
         return;
     }
 
-    /* KS computes the whole product: worth it for tiny moduli, and for
-       16 bits or less when the output is much longer than len2 */
-    if (len2 >= 8 && ((bits <= 8 && m >= len2) || (bits <= 16 && m >= 8 * len2)))
+    slong bits = NMOD_BITS(mod);
+
+    /* KS computes the whole product: worth it for tiny moduli, for 16
+       bits or less when the output is much longer than len2, and with NEON
+       up to 12 bits for len2 > 10 or squares from 8 outputs (on the M4 KS
+       beats the classical code there, which leads for other products with
+       len2 <= 10 below 16 outputs, Nov 2026) */
+    if (len2 >= 8 && ((bits <= 8 && m >= len2) || (bits <= 16 && m >= 8 * len2)
+                      || (_NMOD_POLY_NEON && bits <= 12
+                          && (len2 > 10 || (poly1 == poly2 && len1 == len2))
+                          && m >= FLINT_MAX(8, (len2 + 3) / 4))))
         _nmod_poly_mulmid_KS(res, poly1, len1, poly2, len2, nlo, nhi, mod);
+    else if (rows)
+        _nmod_poly_mulmid_rows(res, poly1, len1, poly2, len2, nlo, nhi, mod);
     else
         _nmod_poly_mulmid_classical(res, poly1, len1, poly2, len2, nlo, nhi, mod);
 #else
@@ -104,12 +127,92 @@ _nmod_poly_mulmid(nn_ptr res, nn_srcptr poly1, slong len1,
         slong bits = NMOD_BITS(mod);
         slong n = FLINT_MIN(nhi, len1 + len2 - 1 - nlo);
 
-        if (n < 10 + bits * bits / 10)
+        if (rows)
+            _nmod_poly_mulmid_rows(res, poly1, len1, poly2, len2, nlo, nhi, mod);
+        else if (n < 10 + bits * bits / 10)
             _nmod_poly_mulmid_classical(res, poly1, len1, poly2, len2, nlo, nhi, mod);
         else
             _nmod_poly_mulmid_KS(res, poly1, len1, poly2, len2, nlo, nhi, mod);
     }
 #endif
+}
+
+/* as in _nmod_poly_mul, for the trimmed operands */
+FLINT_STATIC_NOINLINE void
+_nmod_poly_mulmid_kernels_n(nn_ptr res, nn_srcptr poly1, slong len1,
+                            nn_srcptr poly2, slong len2, slong nlo, slong nhi,
+                            nmod_t mod)
+{
+    int kind = _nmod_poly_product_kind(poly1, len1, poly2, len2, nlo, nhi);
+
+    switch (_nmod_poly_dispatch_n(len1, len2, nhi - nlo, kind, mod))
+    {
+        case _NMOD_POLY_DISPATCH_KARATSUBA:
+            _nmod_poly_mulmid_karatsuba(res, poly1, len1, poly2, len2, nlo,
+                                        nhi, mod);
+            break;
+        case _NMOD_POLY_DISPATCH_IFMA:
+            _nmod_poly_mulmid_ifma_ptr(res, poly1, len1, poly2, len2, nlo,
+                                       nhi, &mod);
+            break;
+        default:
+            _nmod_poly_mulmid_other(res, poly1, len1, poly2, len2, nlo, nhi,
+                                    mod);
+    }
+}
+
+FLINT_STATIC_NOINLINE void
+_nmod_poly_mulmid_kernels(nn_ptr res, nn_srcptr poly1, slong len1,
+                          nn_srcptr poly2, slong len2, slong nlo, slong nhi,
+                          nmod_t mod)
+{
+    int kind = _nmod_poly_product_kind(poly1, len1, poly2, len2, nlo, nhi);
+
+    switch (_nmod_poly_dispatch(len1, len2, nhi - nlo, kind, NMOD_BITS(mod)))
+    {
+        case _NMOD_POLY_DISPATCH_IFMA:
+            _nmod_poly_mulmid_ifma(res, poly1, len1, poly2, len2, nlo, nhi,
+                                   mod);
+            break;
+        case _NMOD_POLY_DISPATCH_KARATSUBA:
+            _nmod_poly_mulmid_karatsuba(res, poly1, len1, poly2, len2, nlo,
+                                        nhi, mod);
+            break;
+        case _NMOD_POLY_DISPATCH_BY_N:
+            _nmod_poly_mulmid_kernels_n(res, poly1, len1, poly2, len2, nlo,
+                                        nhi, mod);
+            break;
+        default:
+            _nmod_poly_mulmid_other(res, poly1, len1, poly2, len2, nlo, nhi,
+                                    mod);
+    }
+}
+
+void
+_nmod_poly_mulmid(nn_ptr res, nn_srcptr poly1, slong len1,
+                            nn_srcptr poly2, slong len2, slong nlo, slong nhi, nmod_t mod)
+{
+    /* short operands or few outputs, or no kernel in this build (see
+       impl.h): at once the other algorithms (the Karatsuba from 12
+       coefficients) */
+#if NMOD_POLY_HAVE_IFMA
+    if (nhi - nlo <= 5
+            || FLINT_MIN(len1, len2) < _NMOD_POLY_IFMA_MIN_LEN(NMOD_BITS(mod)))
+#else
+    if (!_NMOD_POLY_HAVE_KERNELS
+            || FLINT_MIN(FLINT_MIN(len1, len2), nhi - nlo) < 12)
+#endif
+    {
+        _nmod_poly_mulmid_other(res, poly1, len1, poly2, len2, nlo, nhi,
+                                mod);
+        return;
+    }
+
+    _nmod_poly_mulmid_trim(&poly1, &len1, &poly2, &len2, &nlo, &nhi);
+
+    /* as in _nmod_poly_mul (_nmod_poly_mulmid_other trims the operands
+       again, which changes nothing) */
+    _nmod_poly_mulmid_kernels(res, poly1, len1, poly2, len2, nlo, nhi, mod);
 }
 
 void

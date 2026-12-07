@@ -13,6 +13,7 @@
 
 #include "t-add.c"
 #include "t-digit_size.c"
+#include "t-div_exp.c"
 #include "t-div_approx.c"
 #include "t-divmod_bn.c"
 #include "t-divmod_bn_1.c"
@@ -29,7 +30,6 @@
 #include "t-mulmid_classical.c"
 #include "t-mulmid_fft_small.c"
 #include "t-mulmid_KS.c"
-#include "t-n_divrem.c"
 #include "t-neg.c"
 #include "t-rshift.c"
 #include "t-rsqrt_1_approx.c"
@@ -48,6 +48,7 @@ test_struct tests[] =
 {
     TEST_FUNCTION(radix_add),
     TEST_FUNCTION(radix_digit_size),
+    TEST_FUNCTION(radix_div_exp),
     TEST_FUNCTION(radix_div_approx),
     TEST_FUNCTION(radix_divrem),
     TEST_FUNCTION(radix_divrem_1),
@@ -64,7 +65,6 @@ test_struct tests[] =
     TEST_FUNCTION(radix_mulmid_classical),
     TEST_FUNCTION(radix_mulmid_fft_small),
     TEST_FUNCTION(radix_mulmid_KS),
-    TEST_FUNCTION(radix_n_divrem),
     TEST_FUNCTION(radix_neg),
     TEST_FUNCTION(radix_rshift),
     TEST_FUNCTION(radix_rsqrt_1_approx),

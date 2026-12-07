@@ -30,6 +30,13 @@
 #define FLINT_FFT_SQR_THRESHOLD                32000
 /* <---- these were taken directly from skylake flint-mparam.h  */
 
+/* two products with a common operand (flint_mpn_mul_shared) share the
+   transform of it from this threshold (measured on Emerald Rapids:
+   from 1e5 digits of the hypergeometric constants, 500 = the threshold
+   above was 3-11% slower, 150 and 240 even; the pairs of p-mpn_mul_shared
+   gain from about 240 limbs) */
+#define FLINT_MPN_MUL_SHARED_THRESHOLD         240
+
 #define FFT_TAB \
    { { 4, 4 }, { 4, 3 }, { 3, 2 }, { 2, 2 }, { 2, 1 } }
 
@@ -47,6 +54,12 @@
 #define FLINT_FFT_SMALL_ROUND_USE_NATIVE 0
 
 #define FLINT_MULMOD_SHOUP_THRESHOLD 0
+
+/* Shoup precomputation floor(a 2^FLINT_BITS / n) with the hardware division:
+   it is fast here and runs in parallel with the multiplications, which makes
+   it better for short calls than the division-free precomputation.
+   FLINT_MULMOD_SHOUP_THRESHOLD above is the crossover for this precomputation. */
+#define FLINT_MULMOD_SHOUP_PRECOMP_PREINV 0
 
 #define FLINT_MPN_MULHIGH_FFT_SMALL_CUTOFF 500
 
@@ -173,10 +186,84 @@
 #define FLINT_NMOD_VEC_DOT_U52_MIN_LEN 32
 
 /*
+    nmod_vec: the 512-bit kernels of _nmod_vec_reduce, _mul,
+    _scalar_mul_nmod and _scalar_addmul_nmod run from this length on
+    (NMOD_VEC_SIMD_MIN_LEN in src/nmod_vec.h). On Intel, a 512-bit load of
+    entries written just before by narrow stores waits for these stores
+    (no store forwarding): 8-15 such entries ran at 0.60-0.95x, and from
+    16 entries the kernels gained (Ice Lake, Cascade Lake, Nov 2026)
+*/
+#define FLINT_NMOD_VEC_AVX512_MIN_LEN 16
+
+/*
     nmod_vec_dot: split limbs are used for moduli up to 2^this; see
     src/nmod_vec.h (not measured on this target: default; with
     AVX512-IFMA, u64 takes over above)
 */
 #define FLINT_NMOD_VEC_DOT_SPLIT_LIMBS_MAX_BITS 60
+
+/*
+    radix_mulmid: with fft_small, the classical algorithm is used below this
+    many limb products per limb of the convolution that fft_small computes;
+    see src/radix.h (measured on virtual machine Sapphire Rapids)
+*/
+#define FLINT_RADIX_MULMID_FFT_SMALL_CUTOFF_RATIO 60
+
+/*
+    nmod_poly: with AVX512-IFMA, the classical kernel of mul, mullow and
+    mulmid takes a shorter operand of up to FLINT_NMOD_POLY_IFMA_MAX_LEN(b)
+    coefficients for b-bit moduli, ..._MAX_LEN_FFT_PRIME modulo the primes
+    of fft_small; low products up to 511 coefficients,
+    ..._LOW_MAX_LEN_FFT_PRIME modulo these primes; above, fft_small; for
+    53- to 63-bit moduli, from ..._MIN_LEN_ABOVE_52 coefficients; for
+    n > 2^52, the variant by CRT from ..._CRT_MIN_LEN (0: never); for
+    balanced shapes (full products of len1 <= 2 len2 + 1, middle products
+    of at most 3 len2 outputs), up to ..._BALANCED_MAX_LEN(b); see
+    src/nmod_poly/impl.h
+    (the values of Ice Lake, close to those of a Sapphire Rapids VM)
+*/
+#define FLINT_NMOD_POLY_IFMA_MAX_LEN(bits) \
+    ((bits) <= 20 ? 192 : (bits) <= 26 ? 511 : (bits) <= 45 ? 384 \
+     : (bits) <= 52 ? 511 : 256)
+#define FLINT_NMOD_POLY_IFMA_MAX_LEN_FFT_PRIME 96
+#define FLINT_NMOD_POLY_IFMA_LOW_MAX_LEN_FFT_PRIME 511
+#define FLINT_NMOD_POLY_IFMA_CRT_MIN_LEN 0
+#define FLINT_NMOD_POLY_IFMA_MIN_LEN_ABOVE_52 8
+#define FLINT_NMOD_POLY_IFMA_BALANCED_MAX_LEN(bits) FLINT_NMOD_POLY_IFMA_MAX_LEN(bits)
+
+/*
+    nmod_poly, Karatsuba (see src/nmod_poly/impl.h):
+    - with AVX512-IFMA, full and middle products of blocks longer than
+      FLINT_NMOD_POLY_IFMA_KARA_MAX_LEN(b) go to the one-word Karatsuba
+      rather than to the IFMA kernel; so do, with one block, balanced full
+      products and squares from ..._KARA_BLOCK_MIN_LEN(b) coefficients and
+      middle products by 16 coefficients if that bound is at most 16
+      (17: never), and low products from blocks of ..._KARA_LOW_MIN_LEN(b)
+      (0: never);
+    - FLINT_NMOD_POLY_KARA_AVX512_RULES: 1 for the rules of the doubles
+      measured with AVX-512 (on Cascade Lake), where the rows and the
+      classical code have 512-bit kernels, 0 for those measured with AVX2
+      (on Comet Lake).
+    - without AVX512-IFMA, the longest blocks of the one-word Karatsuba
+      where fft_small needs one prime, from 12 bits (above, fft_small):
+      FLINT_NMOD_POLY_KARA_ONE_PRIME_MAX_LEN, and where it needs two:
+      FLINT_NMOD_POLY_KARA_TWO_PRIMES_MAX_LEN (half of it for squares);
+      320 and 1024 by default (measured on Meteor Lake), 544 and 2048 on
+      Broadwell and Skylake-family cores (measured on Comet Lake and
+      Cascade Lake).
+    (..._KARA_MAX_LEN measured on a Sapphire Rapids VM, the others
+    as on Ice Lake)
+*/
+#define FLINT_NMOD_POLY_IFMA_KARA_MAX_LEN(bits) ((bits) <= 26 ? 192 : 48)
+#define FLINT_NMOD_POLY_IFMA_KARA_BLOCK_MIN_LEN(bits) 17
+#define FLINT_NMOD_POLY_IFMA_KARA_LOW_MIN_LEN(bits) 0
+#if defined(__AVX512F__)
+# define FLINT_NMOD_POLY_KARA_AVX512_RULES 1
+#else
+# define FLINT_NMOD_POLY_KARA_AVX512_RULES 0
+#endif
+
+#define FLINT_NMOD_POLY_KARA_ONE_PRIME_MAX_LEN 320
+#define FLINT_NMOD_POLY_KARA_TWO_PRIMES_MAX_LEN 1024
 
 #endif

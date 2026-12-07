@@ -237,7 +237,7 @@ _gr_fmpzi_set_d(fmpzi_t res, double x, const gr_ctx_t ctx)
 }
 
 static int
-_gr_fmpzi_set_other(fmpzi_t res, gr_srcptr x, gr_ctx_t x_ctx, const gr_ctx_t ctx)
+_gr_fmpzi_set_other(fmpzi_t res, gr_srcptr x, gr_ctx_t x_ctx, gr_ctx_t ctx)
 {
     switch (x_ctx->which_ring)
     {
@@ -253,6 +253,12 @@ _gr_fmpzi_set_other(fmpzi_t res, gr_srcptr x, gr_ctx_t x_ctx, const gr_ctx_t ctx
         case GR_CTX_REAL_ALGEBRAIC_QQBAR:
         case GR_CTX_COMPLEX_ALGEBRAIC_QQBAR:
             return fmpzi_set_qqbar(res, x) ? GR_SUCCESS : GR_DOMAIN;
+
+        case GR_CTX_RR_ARB:
+            return gr_generic_set_arb(res, x, ctx);
+
+        case GR_CTX_CC_ACB:
+            return gr_generic_set_acb(res, x, ctx);
     }
 
     return GR_UNABLE;
@@ -864,6 +870,16 @@ _gr_fmpzi_abs(fmpzi_t res, const fmpzi_t x, const gr_ctx_t ctx)
 }
 */
 
+/* |x|^2 = a^2 + b^2 is the norm, a Gaussian integer with zero
+   imaginary part.  (abs itself is not implemented: it leaves Z[i].) */
+static int
+_gr_fmpzi_abs2(fmpzi_t res, const fmpzi_t x, const gr_ctx_t ctx)
+{
+    fmpzi_norm(fmpzi_realref(res), x);
+    fmpz_zero(fmpzi_imagref(res));
+    return GR_SUCCESS;
+}
+
 static int
 _gr_fmpzi_i(fmpzi_t res, const gr_ctx_t ctx)
 {
@@ -924,43 +940,37 @@ _gr_fmpzi_canonical_associate(fmpzi_t ux, fmpzi_t u, const fmpzi_t x, const gr_c
     }
 }
 
-#define MUL_REORDER_CUTOFF 30
-
+/* the algorithm selection lives in _fmpzi_poly_mulmid; the gr windows
+   may extend past the product, where the coefficients are zero */
 static int
 _gr_fmpzi_poly_mullow(fmpzi_struct * res, const fmpzi_struct * poly1, slong len1, const fmpzi_struct * poly2, slong len2, slong n, gr_ctx_t ctx)
 {
-    if (len1 < MUL_REORDER_CUTOFF || len2 < MUL_REORDER_CUTOFF || n < MUL_REORDER_CUTOFF)
-    {
-        return _gr_poly_mullow_classical(res, poly1, len1, poly2, len2, n, ctx);
-    }
-    else
-    {
-        gr_ctx_t fmpz_ctx;
-        gr_ctx_init_fmpz(fmpz_ctx);
-        /* Not currently using Karatsuba because it's often worse if the real
-           and imaginary parts are even slightly unbalanced */
-        return _gr_poly_mullow_complex_reorder(res, poly1, len1, poly2, len2, n, 0, ctx, fmpz_ctx);
-    }
+    slong i, m = FLINT_MIN(n, len1 + len2 - 1);
+
+    if (len1 == 0 || len2 == 0 || m <= 0)
+        return _gr_vec_zero(res, n, ctx);
+
+    _fmpzi_poly_mulmid(res, poly1, len1, poly2, len2, 0, m);
+    for (i = m; i < n; i++)
+        fmpzi_zero(res + i);
+    return GR_SUCCESS;
 }
 
 static int
 _gr_fmpzi_poly_mulmid(fmpzi_struct * res, const fmpzi_struct * poly1, slong len1, const fmpzi_struct * poly2, slong len2, slong nlo, slong nhi, gr_ctx_t ctx)
 {
-    if (len1 < MUL_REORDER_CUTOFF ||
-        len2 < MUL_REORDER_CUTOFF ||
-        FLINT_MIN(nhi, len1 + len2 - 1 - nlo) < MUL_REORDER_CUTOFF ||
-        2 * (nhi - nlo) < MUL_REORDER_CUTOFF)
-    {
-        return _gr_poly_mulmid_classical(res, poly1, len1, poly2, len2, nlo, nhi, ctx);
-    }
-    else
-    {
-        gr_ctx_t fmpz_ctx;
-        gr_ctx_init_fmpz(fmpz_ctx);
-        /* Not currently using Karatsuba because it's often worse if the real
-           and imaginary parts are even slightly unbalanced */
-        return _gr_poly_mulmid_complex_reorder(res, poly1, len1, poly2, len2, nlo, nhi, 0, ctx, fmpz_ctx);
-    }
+    slong i, m = FLINT_MIN(nhi, len1 + len2 - 1);
+
+    if (nlo >= nhi)
+        return GR_SUCCESS;
+
+    if (len1 == 0 || len2 == 0 || nlo >= m)
+        return _gr_vec_zero(res, nhi - nlo, ctx);
+
+    _fmpzi_poly_mulmid(res, poly1, len1, poly2, len2, nlo, m);
+    for (i = m; i < nhi; i++)
+        fmpzi_zero(res + i - nlo);
+    return GR_SUCCESS;
 }
 
 
@@ -1093,6 +1103,7 @@ gr_method_tab_input _fmpzi_methods_input[] =
 /*
     {GR_METHOD_ABS,             (gr_funcptr) _gr_fmpzi_abs},
 */
+    {GR_METHOD_ABS2,            (gr_funcptr) _gr_fmpzi_abs2},
     {GR_METHOD_CONJ,            (gr_funcptr) _gr_fmpzi_conj},
     {GR_METHOD_RE,              (gr_funcptr) _gr_fmpzi_re},
     {GR_METHOD_IM,              (gr_funcptr) _gr_fmpzi_im},

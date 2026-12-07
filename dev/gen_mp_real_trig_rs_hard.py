@@ -491,12 +491,12 @@ class SGen:
             body.append("    z%dp[0] = 0;" % self.m)
             body.append("")
         if zbits == 64:
-            body.append("    flint_mpn_sqrhigh(z, x + 1, %d);" % gn_z)
+            body.append("    flint_mpn_sqrhigh_n(z, x + 1, %d);" % gn_z)
         elif zbits == 16 and xn <= 2:
             self.inl_scratch(decl)
             self.inl_sqrhigh(body, "z", "x", xn)
         else:
-            body.append("    flint_mpn_sqrhigh(z, x, %d);" % xn)
+            body.append("    flint_mpn_sqrhigh_n(z, x, %d);" % xn)
         for j in powers:
             n = self.gn(j)
             a = j // 2
@@ -505,7 +505,7 @@ class SGen:
                     self.inl_scratch(decl)
                     self.inl_sqrhigh(body, "z%d" % j, self.src(a, n), n)
                 else:
-                    body.append("    flint_mpn_sqrhigh(z%d, %s, %d);"
+                    body.append("    flint_mpn_sqrhigh_n(z%d, %s, %d);"
                                 % (j, self.src(a, n), n))
             elif zbits == 16 and n == 2:
                 self.inl_scratch(decl)
@@ -649,9 +649,9 @@ class SGen:
             decl.append("    mp_limb_t z[%d];" % (gn_z + zdelta))
             decl.append("    mp_limb_t th[%d];" % gn_z)
             if zbits == 64:
-                body.append("    flint_mpn_sqrhigh(z, x + 1, %d);" % gn_z)
+                body.append("    flint_mpn_sqrhigh_n(z, x + 1, %d);" % gn_z)
             else:
-                body.append("    flint_mpn_sqrhigh(z, x, %d);" % xn)
+                body.append("    flint_mpn_sqrhigh_n(z, x, %d);" % xn)
         body.append("    if (ysin != NULL)")
         body.append("    {")
         for i in range(xn):
@@ -881,8 +881,20 @@ WINNERS_16 = {'atanh': {1: (2, 1), 2: (2, 1), 3: (2, 1), 4: (4, 1),
 
 WINNERS_32 = {'atanh': {1: (0, 0), 2: (2, 1), 3: (2, 1), 4: (2, 1), 5: (4, 1), 6: (4, 1), 7: (6, 1), 8: (4, 1), 9: (4, 1), 10: (4, 0), 11: (6, 0), 12: (4, 0), 13: (6, 0), 14: (4, 0), 15: (4, 0), 16: (4, 0), 17: (4, 0)}, 'atan': {1: (0, 0), 2: (2, 1), 3: (2, 1), 4: (2, 1), 5: (4, 1), 6: (4, 1), 7: (6, 1), 8: (4, 1), 9: (4, 1), 10: (6, 0), 11: (4, 0), 12: (4, 0), 13: (4, 0), 14: (4, 0), 15: (4, 0), 16: (4, 0), 17: (4, 0)}, 'sinhcosh': {1: (0, 0), 2: (2, 1), 3: (2, 1), 4: (2, 1), 5: (4, 1), 6: (4, 1), 7: (6, 1), 8: (6, 1), 9: (8, 1), 10: (8, 1)}, 'sincos': {1: (0, 0), 2: (2, 1), 3: (2, 1), 4: (2, 1), 5: (4, 1), 6: (4, 1), 7: (6, 1), 8: (6, 1), 9: (8, 1), 10: (8, 0)}}
 
+# the sizes emitted as straight-line routines (see the driver below)
+HOT_64 = {'atan': set(range(11, 36)), 'atanh': set(range(11, 36)),
+          'sincos': set(range(11, 23)), 'sinhcosh': set()}
+# at 2^-32 only sin/cos at 8 to 10 limbs (the sin_cos_opt_<n> kernels,
+# pinned to r = 32): the dense kernels reduce atan and log1p below
+# 2^-64 up to 32 limbs, and only the bitwise kernels called directly
+# reach this tier there
+HOT_32 = {'atan': set(), 'atanh': set(),
+          'sincos': set(range(8, 11)), 'sinhcosh': set()}
 
-def generate_best(zbits, best, funcs=None):
+
+def generate_best(zbits, best, funcs=None, hot=None):
+    """hot: optional dict func -> the sizes xn to emit (the others get
+       NULL table entries)"""
     sfx = "" if zbits == 64 else ("32" if zbits == 32 else "16")
     out = [header(), emit_tables()]
     out.append("typedef void (*odd_series_fn)(mp_ptr, mp_srcptr);")
@@ -893,6 +905,8 @@ def generate_best(zbits, best, funcs=None):
         xmax = max(xnrange(func, zbits))
         ebs = {}
         for xn in xnrange(func, zbits):
+            if hot is not None and xn not in hot.get(func, ()):
+                continue
             m, dr = best[func].get(xn, (2, 0))
             g = SGen(func, xn, max(int(m), 2), int(dr), zbits,
                      "%s_%d" % (base, xn))
@@ -904,12 +918,12 @@ def generate_best(zbits, best, funcs=None):
                  else "odd_even_series_fn")
         out.append("const %s %s_tab[%d] = {" % (tname, base, xmax + 1))
         for xn in range(xmax + 1):
-            out.append("    %s," % ("NULL" if xn < 1
+            out.append("    %s," % ("NULL" if xn not in ebs
                                     else "%s_%d" % (base, xn)))
         out.append("};")
         out.append("const int %s_err_tab[%d] = {" % (base, xmax + 1))
         for xn in range(xmax + 1):
-            out.append("    %d," % (0 if xn < 1 else ebs[xn]))
+            out.append("    %d," % ebs.get(xn, 0))
         out.append("};")
         out.append("")
     return "\n".join(out)
@@ -942,12 +956,20 @@ if __name__ == "__main__":
     # public bitwise functions (the fully specialized per-size paths
     # in *_opt_<n>.c serve everything below that); only the 2^-64 and
     # 2^-32 families remain.
-    f64 = generate_best(64, WINNERS_64)
-    f32 = generate_best(32, WINNERS_32)
+    #
+    # Only the sizes on the hot paths of the elementary functions are
+    # emitted (measured: the top-level functions at 1 to 40 limbs and
+    # the bitwise kernels of p-mp_real); the others, and the sinh/cosh
+    # families entirely, run through the generic engine of
+    # series_hard.c, which executes the same calls in the same order
+    # (identical results) from the same parameters (its tables mirror
+    # WINNERS_64 and WINNERS_32 above -- keep them in sync).
+    f64 = generate_best(64, WINNERS_64, hot=HOT_64)
+    f32 = generate_best(32, WINNERS_32, hot=HOT_32)
 
     f64 = f64[f64.index('/* atan/atanh: c_k'):]
-    m = re.search(r'\nvoid\nmpn_\w+_series32_1\(', f32)
-    f32 = f32[m.start():]
+    td = "typedef void (*odd_even_series_fn)(mp_ptr, mp_ptr, mp_srcptr);\n"
+    f32 = "\n" + f32[f32.index(td) + len(td):].lstrip("\n")
 
     out = ("/* Generated by dev/gen_mp_real_trig_rs_hard.py -- private static\n"
            "   Taylor series routines for the mp_real module -- do not edit"

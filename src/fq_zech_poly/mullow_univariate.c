@@ -169,6 +169,8 @@ _fq_zech_reduce_coeffs(ulong * R, slong d, int lazy,
                     R[jj[k] + i - d] += c * (p - a[k]);
         }
 
+        /* d entries, few for the fields of fq_zech: _nmod_vec_reduce was
+           0.49-1.05x for d <= 10 (Nov 2026) */
         for (i = 0; i < d; i++)
             NMOD_RED(R[i], R[i], fctx->mod);
     }
@@ -244,7 +246,7 @@ _fq_zech_poly_mulmid_univariate(fq_zech_struct * rop,
 
     /* floor(x / p) = floor(x * pinv / 2^FLINT_BITS) for x, p < 2^32 */
 #if FLINT_BITS == 64
-    pinv = (qm1 < (UWORD(1) << 32)) ? (UWORD_MAX / p + 1) : 0;
+    pinv = (qm1 < (UWORD(1) << 32)) ? n_lemire_precomp_preinv(p, fctx->mod.ninv) : 0;
 #else
     pinv = 0;
 #endif

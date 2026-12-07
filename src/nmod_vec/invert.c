@@ -22,12 +22,22 @@ void _nmod_vec_invert_generic(nn_ptr res, nn_srcptr vec, ulong len, nmod_t mod)
     if (len > 1)
     {
         ulong k;
+        nn_ptr tmp;
+        TMP_INIT;
 
         /* fill tmp with tmp[k] = vec[0] * ... * vec[k] */
-        nn_ptr tmp = _nmod_vec_init(len);
+        TMP_START;
+        tmp = TMP_ALLOC(len * sizeof(ulong));
         tmp[0] = vec[0];
-        for (k = 1; k < len; k++)
-            tmp[k] = nmod_mul(vec[k], tmp[k-1], mod);
+        if (NMOD_IS_HALFLIMB(mod))
+            for (k = 1; k < len; k++)
+                tmp[k] = _nmod_mul_halflimb(vec[k], tmp[k-1], mod);
+        else if (NMOD_CAN_USE_MUL_BOUNDED(mod))
+            for (k = 1; k < len; k++)
+                tmp[k] = _nmod_mul_bounded(vec[k], tmp[k-1], mod);
+        else
+            for (k = 1; k < len; k++)
+                tmp[k] = nmod_mul(vec[k], tmp[k-1], mod);
 
         /* current inverse is (vec[0] * ... * vec[len-1])^{-1} */
         k = len - 1;
@@ -38,13 +48,38 @@ void _nmod_vec_invert_generic(nn_ptr res, nn_srcptr vec, ulong len, nmod_t mod)
          *        = vec[k]^{-1}
          * inv = (vec[0] * ... * vec[k-1])^{-1}
          **/
-        for (; k > 0; k--)
+        if (NMOD_IS_HALFLIMB(mod))
         {
-            res[k] = nmod_mul(inv, tmp[k-1], mod);
-            inv = nmod_mul(inv, vec[k], mod);
+            for (; k > 0; k--)
+            {
+                /* read vec[k] before writing res[k], to allow aliasing */
+                ulong v = vec[k];
+                res[k] = _nmod_mul_halflimb(inv, tmp[k-1], mod);
+                inv = _nmod_mul_halflimb(inv, v, mod);
+            }
+        }
+        else if (NMOD_CAN_USE_MUL_BOUNDED(mod))
+        {
+            for (; k > 0; k--)
+            {
+                /* read vec[k] before writing res[k], to allow aliasing */
+                ulong v = vec[k];
+                res[k] = _nmod_mul_bounded(inv, tmp[k-1], mod);
+                inv = _nmod_mul_bounded(inv, v, mod);
+            }
+        }
+        else
+        {
+            for (; k > 0; k--)
+            {
+                /* read vec[k] before writing res[k], to allow aliasing */
+                ulong v = vec[k];
+                res[k] = nmod_mul(inv, tmp[k-1], mod);
+                inv = nmod_mul(inv, v, mod);
+            }
         }
         res[0] = inv;
-        _nmod_vec_clear(tmp);
+        TMP_END;
     }
     else if (len == 1)
     {
@@ -65,14 +100,18 @@ void _nmod_vec_invert_shoup(nn_ptr res, nn_srcptr vec, ulong len, nmod_t mod)
          * temporary rem = precomp rem for mul by vec[k]
          */
         ulong rem;
-        nn_ptr tmp = _nmod_vec_init(3*len);
+        nn_ptr tmp;
+        TMP_INIT;
 
-        tmp[0] = n_mulmod_precomp_shoup(vec[0], mod.n);
+        TMP_START;
+        tmp = TMP_ALLOC(3 * len * sizeof(ulong));
+
+        tmp[0] = _nmod_mulmod_precomp_shoup(vec[0], mod);
         tmp[1] = vec[0];
         tmp[2] = tmp[0];
         for (k = 1; k < len; k++)
         {
-            n_mulmod_precomp_shoup_quo_rem(tmp+3*k, &rem, vec[k], mod.n);
+            _nmod_mulmod_precomp_shoup_quo_rem(tmp+3*k, &rem, vec[k], mod);
             n_mulmod_and_precomp_shoup(tmp+3*k+1, tmp+3*k+2, vec[k], tmp[3*k-2], tmp[3*k], rem, tmp[3*k-1], mod.n);
         }
 
@@ -86,11 +125,13 @@ void _nmod_vec_invert_shoup(nn_ptr res, nn_srcptr vec, ulong len, nmod_t mod)
          **/
         for (k = len-1; k > 0; k--)
         {
+            /* read vec[k] before writing res[k], to allow aliasing */
+            ulong v = vec[k];
             res[k] = n_mulmod_shoup(tmp[3*k-2], inv, tmp[3*k-1], mod.n);
-            inv = n_mulmod_shoup(vec[k], inv, tmp[3*k], mod.n);
+            inv = n_mulmod_shoup(v, inv, tmp[3*k], mod.n);
         }
         res[0] = inv;
-        _nmod_vec_clear(tmp);
+        TMP_END;
     }
     else if (len == 1)
     {

@@ -13,8 +13,10 @@
 #include "mpn_extras.h"
 #include "arb.h"
 #include "mp_real.h"
+#include "ref.h"
 #include "mp_real/impl.h"
 #include "max_err.h"
+#include "bitwise_boundary.h"
 
 TEST_FUNCTION_START(mp_real_log1p_bitwise_rs, state)
 {
@@ -71,7 +73,7 @@ TEST_FUNCTION_START(mp_real_log1p_bitwise_rs, state)
         arb_set_fmpz(xa, t);
         arb_mul_2exp_si(xa, xa, -FLINT_BITS * n);
         arb_add_ui(xa, xa, 1, prec);
-        arb_log(e, xa, prec);
+        ref_log(e, xa, prec);
 
         fmpz_set_ui_array(t, res, n);
         arb_set_fmpz(va, t);
@@ -122,7 +124,7 @@ TEST_FUNCTION_START(mp_real_log1p_bitwise_rs, state)
                 fmpz_set_ui_array(t, x, n);
                 arb_set_fmpz(xa, t);
                 arb_mul_2exp_si(xa, xa, -FLINT_BITS * n);
-                arb_log1p(e, xa, prec);
+                ref_log1p(e, xa, prec);
                 fmpz_set_ui_array(t, res, n);
                 arb_set_fmpz(va, t);
                 arb_mul_2exp_si(va, va, -FLINT_BITS * n);
@@ -141,6 +143,39 @@ TEST_FUNCTION_START(mp_real_log1p_bitwise_rs, state)
         }
     }
 #endif
+
+    /* arguments at the decision boundaries (greedy and signed digits) */
+    for (iter = 0; iter < 60 * flint_test_multiplier(); iter++)
+    {
+        slong n;
+        int r;
+        nn_ptr x, res;
+        arb_t xa, e;
+        double u;
+
+        _test_bitwise_boundary_nr(&n, &r, iter, state);
+        x = flint_malloc(n * sizeof(ulong));
+        res = flint_malloc(n * sizeof(ulong));
+        _test_bitwise_boundary_arg(x, n,
+            r ? r : _mp_real_log1p_bitwise_rs_default_r(n), BOUNDARY_LOG1P,
+            state);
+
+        _mp_real_log1p_bitwise_rs(res, &test_err_out, x, n, r);
+
+        arb_init(xa);
+        arb_init(e);
+        _test_bitwise_arb(xa, x, n);
+        ref_log1p(e, xa, FLINT_BITS * n + 128);
+        u = _test_bitwise_ulps(res, n, n, e);
+        arb_clear(xa);
+        arb_clear(e);
+
+        if (u > TEST_ERR(DOC_LOG1P_BITWISE_RS_MAX_ERR(n, r)))
+            TEST_FUNCTION_FAIL("boundary: n = %wd, r = %d, ulp = %f\n", n, r, u);
+
+        flint_free(x);
+        flint_free(res);
+    }
 
     TEST_FUNCTION_END(state);
 }

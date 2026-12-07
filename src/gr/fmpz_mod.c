@@ -367,19 +367,26 @@ _gr_fmpz_mod_set_other(fmpz_t res, gr_ptr v, gr_ctx_t v_ctx, const gr_ctx_t ctx)
 {
     if (v_ctx->which_ring == GR_CTX_FMPZ_MOD)
     {
-        if (!fmpz_equal(FMPZ_MOD_CTX(ctx)->n, FMPZ_MOD_CTX(v_ctx)->n))
+        if (fmpz_equal(FMPZ_MOD_CTX(v_ctx)->n, FMPZ_MOD_CTX(ctx)->n))
+            fmpz_set(res, v);
+        else if (fmpz_divisible(FMPZ_MOD_CTX(v_ctx)->n, FMPZ_MOD_CTX(ctx)->n))
+            fmpz_mod_set_fmpz(res, v, FMPZ_MOD_CTX(ctx));
+        else
             return GR_DOMAIN;
 
-        fmpz_set(res, v);
         return GR_SUCCESS;
     }
 
     if (v_ctx->which_ring == GR_CTX_NMOD)
     {
-        if (!fmpz_equal_ui(FMPZ_MOD_CTX(ctx)->n, NMOD_CTX(v_ctx).n))
+        if (fmpz_equal_ui(FMPZ_MOD_CTX(ctx)->n, NMOD_CTX(v_ctx).n))
+            fmpz_set_ui(res, * (ulong *) v);
+        else if (fmpz_abs_fits_ui(FMPZ_MOD_CTX(ctx)->n)
+                 && NMOD_CTX(v_ctx).n % fmpz_get_ui(FMPZ_MOD_CTX(ctx)->n) == 0)
+            fmpz_set_ui(res, (* (ulong *) v) % fmpz_get_ui(FMPZ_MOD_CTX(ctx)->n));
+        else
             return GR_DOMAIN;
 
-        fmpz_set_ui(res, * (ulong *) v);
         return GR_SUCCESS;
     }
 
@@ -1070,6 +1077,9 @@ _gr_fmpz_mod_roots_gr_poly(gr_vec_t roots, gr_vec_t mult, const fmpz_mod_poly_t 
 static int
 _gr_fmpz_mod_mat_mul(fmpz_mod_mat_t res, const fmpz_mod_mat_t x, const fmpz_mod_mat_t y, gr_ctx_t ctx)
 {
+    if (x->c != y->r || res->r != x->r || res->c != y->c)
+        return GR_DOMAIN;
+
     fmpz_mat_mul(res, x, y);
     _fmpz_mod_mat_reduce(res, FMPZ_MOD_CTX(ctx));
     return GR_SUCCESS;

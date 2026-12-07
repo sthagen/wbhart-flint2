@@ -31,11 +31,11 @@ flint_mpn_sqr_and_add_a(nn_ptr y, nn_ptr a, nn_ptr n, ulong n_size, nn_ptr ninv,
 
     /* Since carry cannot be greater than 1, if carry
        then simply subtract for modulo (a < n, y < n, a + y < 2n).
-       If no carry, then check if y > n before subtracting. */
+       If no carry, then check if y >= n before subtracting. */
 
     if (cy)
         mpn_sub_n(y, y, n, n_size);
-    else if (mpn_cmp(y, n, n_size) > 0)
+    else if (mpn_cmp(y, n, n_size) >= 0)
             mpn_sub_n(y, y, n, n_size);
 }
 
@@ -95,9 +95,9 @@ flint_mpn_factor_pollard_brent_single(nn_ptr factor, nn_ptr n, nn_ptr ninv, nn_p
             }
 
             /* if q is 0, then gcd is n (gcd(0, a) = a). Not passing through
-               flint_mpn_gcd_full due to input parameter restrictions. */
+               flint_mpn_gcd due to input parameter restrictions. */
             if (flint_mpn_zero_p(q, n_size) == 0)
-                gcdlimbs = flint_mpn_gcd_full(factor, q, n_size, n, n_size);
+                gcdlimbs = flint_mpn_gcd(factor, q, n_size, n, n_size);
             else
             {
                 flint_mpn_copyi(factor, n, n_size);
@@ -128,7 +128,7 @@ flint_mpn_factor_pollard_brent_single(nn_ptr factor, nn_ptr n, nn_ptr ninv, nn_p
                 mpn_sub_n(subval, ys, x, n_size);
 
             if (flint_mpn_zero_p(q, n_size) == 0)
-                gcdlimbs = flint_mpn_gcd_full(factor, q, n_size, n, n_size);
+                gcdlimbs = flint_mpn_gcd(factor, q, n_size, n, n_size);
             else
             {
                 flint_mpn_copyi(factor, n, n_size);

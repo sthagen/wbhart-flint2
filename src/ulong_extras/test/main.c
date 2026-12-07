@@ -23,6 +23,7 @@
 #include "t-CRT.c"
 #include "t-discrete_log_bsgs.c"
 #include "t-div2_preinv.c"
+#include "t-div_precomp.c"
 #include "t-divides.c"
 #include "t-divrem2_precomp.c"
 #include "t-divrem2_preinv.c"
@@ -66,6 +67,7 @@
 #include "t-ll_factor_ecm.c"
 #include "t-ll_factor_rho.c"
 #include "t-ll_mod_preinv.c"
+#include "t-ll_mod_barrett.c"
 #include "t-ll_small_powmod.c"
 #include "t-mod2_precomp.c"
 #include "t-mod2_preinv.c"
@@ -127,6 +129,7 @@ test_struct tests[] =
     TEST_FUNCTION(n_CRT),
     TEST_FUNCTION(n_discrete_log_bsgs),
     TEST_FUNCTION(n_div2_preinv),
+    TEST_FUNCTION(n_div_precomp),
     TEST_FUNCTION(n_divides),
     TEST_FUNCTION(n_divrem2_precomp),
     TEST_FUNCTION(n_divrem2_preinv),
@@ -170,6 +173,7 @@ test_struct tests[] =
     TEST_FUNCTION(n_ll_factor_ecm),
     TEST_FUNCTION(n_ll_factor_rho),
     TEST_FUNCTION(n_ll_mod_preinv),
+    TEST_FUNCTION(n_ll_mod_barrett),
     TEST_FUNCTION(n_ll_small_powmod),
     TEST_FUNCTION(n_mod2_precomp),
     TEST_FUNCTION(n_mod2_preinv),

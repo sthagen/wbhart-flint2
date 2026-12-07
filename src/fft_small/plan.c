@@ -45,9 +45,11 @@ int _fft_small_plan_set_bound(fft_small_plan_t P, ulong c, ulong e, ulong np_max
     return 1;
 }
 
-void _fft_small_plan_set_window(fft_small_plan_t P,
+/* as _fft_small_plan_set_window, taking the transform length at least
+   zn + headroom when there is no wraparound */
+static void _fft_small_plan_set_window_headroom(fft_small_plan_t P,
                     ulong zl, ulong zh, ulong zn, ulong xtrunc_max,
-                    ulong min_depth)
+                    ulong min_depth, ulong headroom)
 {
     ulong ztrunc, depth, i;
 
@@ -73,10 +75,7 @@ void _fft_small_plan_set_window(fft_small_plan_t P,
     }
     else
     {
-        /* the small headroom above zn covers the signed
-           representation's bias digits, which span a few chunks past
-           the product and were absorbed by block rounding before */
-        depth = n_max(min_depth, n_clog2(zn + 4));
+        depth = n_max(min_depth, n_clog2(zn + headroom));
         ztrunc = (depth < LG_BLK_SZ) ? n_pow2(depth)
                                      : n_round_up(zn, BLK_SZ);
     }
@@ -87,6 +86,28 @@ void _fft_small_plan_set_window(fft_small_plan_t P,
     P->ztrunc = ztrunc;
     P->depth = depth;
     P->bits = 0;
+}
+
+void _fft_small_plan_set_window(fft_small_plan_t P,
+                    ulong zl, ulong zh, ulong zn, ulong xtrunc_max,
+                    ulong min_depth)
+{
+    /* the small headroom above zn covers the signed
+       representation's bias digits, which span a few chunks past
+       the product and were absorbed by block rounding before */
+    _fft_small_plan_set_window_headroom(P, zl, zh, zn, xtrunc_max,
+                                        min_depth, 4);
+}
+
+/* the nmod exports read no coefficient beyond zn, so they need no
+   headroom, which would double the transform length when zn is within 4
+   below a power of two (as for products of two operands of length 2^k);
+   the nmod conversions are per-coefficient and handle short transforms,
+   and the register basecases serve depths from 4 */
+void _fft_small_plan_set_window_nmod(fft_small_plan_t P,
+                    ulong zl, ulong zh, ulong zn, ulong xtrunc_max)
+{
+    _fft_small_plan_set_window_headroom(P, zl, zh, zn, xtrunc_max, 4, 0);
 }
 
 int _fft_small_plan_fit_window(fft_small_plan_t P,
@@ -103,14 +124,16 @@ int _fft_small_plan_fit_window(fft_small_plan_t P,
     if (P->depth < min_depth)
         return 0;
 
-    ztrunc = (P->depth < LG_BLK_SZ) ? N : n_round_up(zn, BLK_SZ);
-
     if (xtrunc_max <= N && zh <= N && N <= zn && zn <= zl + N)
     {
+        /* cyclic: the wrapped coefficients land below zl */
         ztrunc = N;
     }
-    else if (ztrunc <= N)
+    else if (zn <= N)
     {
+        /* the whole product fits; below LG_BLK_SZ the transform is not
+           truncated (and N is not a multiple of BLK_SZ) */
+        ztrunc = (P->depth < LG_BLK_SZ) ? N : n_round_up(zn, BLK_SZ);
     }
     else
     {
@@ -317,38 +340,52 @@ have_choice:
     return 1;
 }
 
-/* Return whether to compute the FFT directly modulo `mod`, rather than
-   modulo precomputed FFT primes followed by CRT reconstruction.
-   Direct computation requires `mod.n` to be prime and `mod.n - 1`
-   to have sufficiently high 2-valuation.
+/* Return whether to compute the FFT directly modulo n, rather than
+   modulo precomputed FFT primes followed by CRT reconstruction, for
+   operands of length up to bn and a transform of length 2^depth.
+   Direct computation requires n to be prime and n - 1 to have
+   sufficiently high 2-valuation.
    This is usually faster when CRT would need multiple primes, but it pays
    the setup cost of initializing and clearing a temporary `sd_fft_ctx_t`,
-   which is only significant for very short operands.  */
-static int
-_nmod_poly_should_directly_fft(ulong bn, ulong depth, nmod_t mod)
+   which is only significant for very short operands.
+   The nmod_poly product rules call it to know which moduli fft_small
+   handles with one prime. */
+int
+_nmod_poly_should_directly_fft(ulong bn, ulong depth, ulong n)
 {
-    /* cache the last modulus found to be prime */
+    /* cache the last modulus found to be prime, and the last one found
+       to be composite */
     static FLINT_TLS_PREFIX ulong last_prime = 0;
+    static FLINT_TLS_PREFIX ulong last_composite = 0;
 
     if (bn < 100)
         return 0;
 
-    if (NMOD_BITS(mod) < 20)
+    if (FLINT_BIT_COUNT(n) < 20)
         return 0;
 
-    if (!fft_small_prime_supports_depth(mod.n, depth))
+    /* the 2-valuation first: it is the cheapest test, and fails for most
+       moduli */
+    if (n_trailing_zeros(n - 1) < depth)
+        return 0;
+
+    if (!fft_small_prime_supports_depth(n, depth))
         return 0;
 
     /* check the most expensive condition last */
-    if (mod.n == last_prime)
+    if (n == last_prime)
         return 1;
 
-    if (n_is_prime(mod.n))
+    if (n == last_composite)
+        return 0;
+
+    if (n_is_prime(n))
     {
-        last_prime = mod.n;
+        last_prime = n;
         return 1;
     }
 
+    last_composite = n;
     return 0;
 }
 
@@ -380,7 +417,7 @@ static int _fft_small_plan_set_bound_nmod(fft_small_plan_t P,
     }
 
     if (direct_len != 0 &&
-        _nmod_poly_should_directly_fft(direct_len, P->depth, mod))
+        _nmod_poly_should_directly_fft(direct_len, P->depth, mod.n))
     {
         sd_fft_ctx_init_prime(P->direct_fft, mod.n);
         P->np = 1;
@@ -403,9 +440,7 @@ int fft_small_plan_init_nmod(fft_small_plan_t P, mpn_ctx_t R,
     P->R = R;
     P->sign = 0;
 
-    /* the nmod conversions are per-coefficient and handle short
-       transforms; the register basecases serve depths from 4 */
-    _fft_small_plan_set_window(P, zl, zh, zn, xtrunc_max, (ulong) 4);
+    _fft_small_plan_set_window_nmod(P, zl, zh, zn, xtrunc_max);
 
     if (!_fft_small_plan_set_bound_nmod(P, len_bound, prod_bits, mod, direct_len))
         return 0;

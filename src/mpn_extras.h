@@ -60,6 +60,45 @@ void flint_mpn_copyd(mp_ptr xp, mp_srcptr yp, mp_size_t n)
         xp[ix] = yp[ix];
 }
 
+/* Copying and zeroing for short operands. The plain loops above are
+   turned into calls to memcpy / memset by the compiler, which cost more
+   than the operation itself for a few limbs. */
+FLINT_FORCE_INLINE
+void _flint_mpn_copy_small(mp_ptr d, mp_srcptr s, mp_size_t n)
+{
+    switch (n)
+    {
+        case 8: d[7] = s[7]; /* fallthrough */
+        case 7: d[6] = s[6]; /* fallthrough */
+        case 6: d[5] = s[5]; /* fallthrough */
+        case 5: d[4] = s[4]; /* fallthrough */
+        case 4: d[3] = s[3]; /* fallthrough */
+        case 3: d[2] = s[2]; /* fallthrough */
+        case 2: d[1] = s[1]; /* fallthrough */
+        case 1: d[0] = s[0]; /* fallthrough */
+        case 0: break;
+        default: flint_mpn_copyi(d, s, n);
+    }
+}
+
+FLINT_FORCE_INLINE
+void _flint_mpn_zero_small(mp_ptr d, mp_size_t n)
+{
+    switch (n)
+    {
+        case 8: d[7] = 0; /* fallthrough */
+        case 7: d[6] = 0; /* fallthrough */
+        case 6: d[5] = 0; /* fallthrough */
+        case 5: d[4] = 0; /* fallthrough */
+        case 4: d[3] = 0; /* fallthrough */
+        case 3: d[2] = 0; /* fallthrough */
+        case 2: d[1] = 0; /* fallthrough */
+        case 1: d[0] = 0; /* fallthrough */
+        case 0: break;
+        default: flint_mpn_zero(d, n);
+    }
+}
+
 FLINT_FORCE_INLINE
 void flint_mpn_store(mp_ptr xp, mp_size_t n, mp_limb_t y)
 {
@@ -273,62 +312,9 @@ char * flint_mpn_get_str(char * res, int base, mp_srcptr x, mp_size_t xn, int ne
 #define MPN_RIGHT_SHIFT_LOW(hi, lo, n) \
     ((n) > 0 ? (((lo) >> (n)) | ((hi) << (GMP_LIMB_BITS - (n)))) : (lo))
 
-#define FLINT_MPN_MUL_2X1(r2, r1, r0, a1, a0, b0)           \
-    do {                                                    \
-        mp_limb_t t1;                                       \
-        umul_ppmm(r1, r0, a0, b0);                          \
-        umul_ppmm(r2, t1, a1, b0);                          \
-        add_ssaaaa(r2, r1, r2, r1, 0, t1);                  \
-    } while (0)
-
-#define FLINT_MPN_MUL_2X2(r3, r2, r1, r0, a1, a0, b1, b0)   \
-    do {                                                                  \
-        mp_limb_t __v1, __v2, __u1, __u2;                                 \
-        mp_limb_t __r3, __r2, __r1, __r0;                                 \
-        mp_limb_t __a1 = (a1), __a0 = (a0), __b1 = (b1), __b0 = (b0);     \
-        umul_ppmm(__r1, __r0, __a0, __b0);                                \
-        umul_ppmm(__r3, __r2, __a1, __b1);                                \
-        umul_ppmm(__v2, __v1, __a0, __b1);                                \
-        add_sssaaaaaa(__r3, __r2, __r1, __r3, __r2, __r1, 0, __v2, __v1); \
-        umul_ppmm(__u2, __u1, __a1, __b0);                                \
-        add_sssaaaaaa(__r3, __r2, __r1, __r3, __r2, __r1, 0, __u2, __u1); \
-        (r0) = __r0; (r1) = __r1; (r2) = __r2; (r3) = __r3;               \
-    } while (0)
-
-/* Low two words of 2x2 product */
-#define FLINT_MPN_MULLOW_2X2(r1, r0, a1, a0, b1, b0) \
-    do { \
-        umul_ppmm(r1, r0, a0, b0); \
-        (r1) += (a0) * (b1) + (a1) * (b0); \
-    } while (0)
-
-/* Low three words of 2x2 product */
-#define FLINT_MPN_MUL_3P2X2(r2, r1, r0, a1, a0, b1, b0)                \
-    do {                                                               \
-        mp_limb_t __t1, __t2, __u1, __u2;                              \
-        mp_limb_t __r2, __r1, __r0;                                    \
-        mp_limb_t __a1 = (a1), __a0 = (a0), __b1 = (b1), __b0 = (b0);  \
-        umul_ppmm(__r1, __r0, __a0, __b0);                             \
-        __r2 = __a1 * __b1;                                            \
-        umul_ppmm(__t2, __t1, __a0, __b1);                             \
-        add_ssaaaa(__r2, __r1, __r2, __r1, __t2, __t1);                \
-        umul_ppmm(__u2, __u1, __a1, __b0);                             \
-        add_ssaaaa(__r2, __r1, __r2, __r1, __u2, __u1);                \
-        (r0) = __r0; (r1) = __r1; (r2) = __r2;                         \
-    } while (0)
-
-#define FLINT_MPN_SQR_2X2(r3, r2, r1, r0, a1, a0)   \
-    do {                                                                     \
-        mp_limb_t __u1, __u2, __u3;                                          \
-        mp_limb_t __r3, __r2, __r1, __r0;                                    \
-        mp_limb_t __a1 = (a1), __a0 = (a0);                                  \
-        umul_ppmm(__u2, __u1, __a0, __a1);                                   \
-        add_sssaaaaaa(__u3, __u2, __u1, 0, __u2, __u1, 0, __u2, __u1);       \
-        umul_ppmm(__r1, __r0, __a0, __a0);                                   \
-        umul_ppmm(__r3, __r2, __a1, __a1);                                   \
-        add_sssaaaaaa(__r3, __r2, __r1, __r3, __r2, __r1, __u3, __u2, __u1); \
-        (r0) = __r0; (r1) = __r1; (r2) = __r2; (r3) = __r3;                  \
-    } while (0)
+/* FLINT_MPN_MUL_2X1, FLINT_MPN_MUL_2X2, FLINT_MPN_MULLOW_2X2,
+   FLINT_MPN_MUL_3P2X2 and FLINT_MPN_SQR_2X2 (products of one- and two-limb
+   operands in registers) are in longlong.h */
 
 /* {s0,s1,s2} = u[0]v[n-1] + u[1]v[n-2] + ... */
 /* Assumes n >= 2 */
@@ -572,6 +558,16 @@ flint_mpn_sqr(mp_ptr r, mp_srcptr x, mp_size_t n)
     }
 }
 
+/* z1 = a x (an + xn limbs) and z2 = b x (bn + xn limbs), the
+   operands in any order of lengths (all >= 1); with fft_small the
+   transform of x is shared when both products are long enough
+   (_flint_mpn_mul_shared_use_fft), else two products are formed. The
+   outputs must not overlap each other or the inputs. */
+void flint_mpn_mul_shared(mp_ptr z1, mp_srcptr a, mp_size_t an,
+    mp_ptr z2, mp_srcptr b, mp_size_t bn, mp_srcptr x, mp_size_t xn);
+int _flint_mpn_mul_shared_use_fft(mp_size_t an, mp_size_t bn,
+    mp_size_t xn);
+
 /* Like flint_mpn_mul but allow operands in either order, completely
    inline some small products, and also check for squaring. */
 #define FLINT_MPN_MUL_WITH_SPECIAL_CASES(_z, _x, _xn, _y, _yn) \
@@ -669,6 +665,89 @@ FLINT_DLL extern const flint_mpn_sqrhigh_normalised_func_t flint_mpn_sqrhigh_nor
 #define FLINT_MPN_SQRHIGH_MULDERS_CUTOFF 90
 #define FLINT_MPN_SQRHIGH_SQR_CUTOFF 2000
 #define FLINT_MPN_SQRHIGH_K_TAB_SIZE 2048
+
+/* Error bounds (in ulp of the returned guard limb, i.e. of limb n - 1 of
+   the 2n-limb product) of the precise high products flint_mpn_mulhigh_n
+   and flint_mpn_sqrhigh_n: the computed n + 1 limbs never exceed the exact
+   ones and fall short of them by at most this amount.
+
+   All backends accumulate every partial-product limb landing in columns
+   n - 1 and above (the low halves of the products on the diagonal
+   p + q = n - 2 are dropped, as is everything below). The dropped amount
+   D satisfies D / B^(n-1) < (n - 1)(1 - 1/B) + (n - 2)(1 - 1/B)^2 +
+   (n - 3)/B < 2n - 3 (Ahlback and Johansson, "Fast basecases for
+   arbitrary-size multiplication"), so the integer deficit, which is
+   floor(D / B^(n-1)), is at most 2n - 4. This is attained: the inputs
+   x_i = B - 2^(FLINT_BITS/2) - 1, y_i = B - 2^(FLINT_BITS/2) + 1 give
+   exactly 2n - 4 (the low half of each product on the diagonal is B - 1,
+   and the products below are nearly maximal). The exact 1- and 2-limb
+   kernels have no error. For the normalised variants the shift doubles
+   the deficit and can add one unit. */
+#define FLINT_MPN_MULHIGH_N_GUARD_ERR_BOUND(n) ((n) <= 2 ? 0 : 2 * (n) - 4)
+#define FLINT_MPN_SQRHIGH_N_GUARD_ERR_BOUND(n) FLINT_MPN_MULHIGH_N_GUARD_ERR_BOUND(n)
+#define FLINT_MPN_MULHIGH_N_NORMALISED_GUARD_ERR_BOUND(n) (2 * FLINT_MPN_MULHIGH_N_GUARD_ERR_BOUND(n) + 1)
+#define FLINT_MPN_SQRHIGH_N_NORMALISED_GUARD_ERR_BOUND(n) FLINT_MPN_MULHIGH_N_NORMALISED_GUARD_ERR_BOUND(n)
+
+/* The same bounds for the general high products flint_mpn_mulhigh and
+   flint_mpn_sqrhigh (top n limbs of a product of any shape plus a guard
+   limb): the shapes reduce to the balanced ones, with operands longer than
+   n limbs truncated at a cost below 3 units of the guard limb each after
+   the leading correction term is added back (see mulhigh_general.c), so
+   the deficit stays below (2n - 3) + 6. */
+#define FLINT_MPN_MULHIGH_GUARD_ERR_BOUND(n) (2 * (n) + 4)
+#define FLINT_MPN_SQRHIGH_GUARD_ERR_BOUND(n) FLINT_MPN_MULHIGH_GUARD_ERR_BOUND(n)
+#define FLINT_MPN_MULHIGH_NORMALISED_GUARD_ERR_BOUND(n) (2 * FLINT_MPN_MULHIGH_GUARD_ERR_BOUND(n) + 1)
+#define FLINT_MPN_SQRHIGH_NORMALISED_GUARD_ERR_BOUND(n) FLINT_MPN_MULHIGH_NORMALISED_GUARD_ERR_BOUND(n)
+
+/* General high products: the top n limbs of x * y (resp. x^2), written to
+   res, and the limb below them, returned, as a lower approximation with
+   deficit at most FLINT_MPN_MULHIGH_GUARD_ERR_BOUND(n) units of the
+   returned limb; the product is zero padded above if it is shorter than
+   n + 1 limbs. The normalised variants also shift the result left by one
+   bit when its top bit is clear, as flint_mpn_mulhigh_n_normalised. res
+   may be one of the operands (all the high products allow this). */
+mp_limb_t flint_mpn_mulhigh(mp_ptr res, mp_srcptr x, mp_size_t xn, mp_srcptr y, mp_size_t yn, mp_size_t n);
+mp_limb_t flint_mpn_sqrhigh(mp_ptr res, mp_srcptr x, mp_size_t xn, mp_size_t n);
+mp_limb_pair_t flint_mpn_mulhigh_normalised(mp_ptr res, mp_srcptr x, mp_size_t xn, mp_srcptr y, mp_size_t yn, mp_size_t n);
+mp_limb_pair_t flint_mpn_sqrhigh_normalised(mp_ptr res, mp_srcptr x, mp_size_t xn, mp_size_t n);
+
+/* Whether the product of xn x yn limbs of which the top n limbs are
+   wanted should be computed in full rather than as a high product: nearly
+   all of it is wanted, or no operand is longer than the output and the
+   high product would be a full product internally (in the range of the
+   hardcoded kernels, or both operands shorter than the output and not
+   nearly balanced, cf. mulhigh_general.c, whose fallback length this
+   matches); never for the balanced shape xn = yn = n, which has its own
+   kernels. */
+FLINT_FORCE_INLINE int
+_flint_mpn_mulhigh_prefer_full(slong xn, slong yn, slong n)
+{
+    slong zn = xn + yn;
+
+    if (zn <= n + FLINT_MAX(2, n / 16))
+        return 1;
+
+    if (xn == n && yn == n)
+        return 0;
+
+    /* a short factor (a coefficient of a few limbs) times one not longer
+       than the output: the high product could only skip a triangle of at
+       most 1/8 of the work (1/4 for outputs of up to 64 limbs), less than
+       its normalisation and copies */
+    if (FLINT_MAX(xn, yn) <= n + 1 &&
+        (4 * FLINT_MIN(xn, yn) <= n || (n <= 64 && 2 * FLINT_MIN(xn, yn) <= n)))
+        return 1;
+
+    if (xn <= n && yn <= n)
+    {
+        if (n <= FLINT_MPN_MULHIGH_FUNC_TAB_WIDTH)
+            return 1;
+        if (xn < n && yn < n && 8 * FLINT_MIN(xn, yn) < 7 * n)
+            return 1;
+    }
+
+    return 0;
+}
 
 /* Dot products with fixed limb sizes *****************************************/
 
@@ -1129,7 +1208,7 @@ mp_limb_t _flint_mpn_sqrhigh_sqr(mp_ptr res, mp_srcptr u, mp_size_t n);
 mp_limb_t _flint_mpn_sqrhigh(mp_ptr res, mp_srcptr u, mp_size_t n);
 
 MPN_EXTRAS_INLINE
-mp_limb_t flint_mpn_sqrhigh(mp_ptr rp, mp_srcptr xp, mp_size_t n)
+mp_limb_t flint_mpn_sqrhigh_n(mp_ptr rp, mp_srcptr xp, mp_size_t n)
 {
     FLINT_ASSERT(n >= 1);
 
@@ -1139,30 +1218,30 @@ mp_limb_t flint_mpn_sqrhigh(mp_ptr rp, mp_srcptr xp, mp_size_t n)
         return _flint_mpn_sqrhigh(rp, xp, n);
 }
 
-mp_limb_pair_t _flint_mpn_mulhigh_normalised(mp_ptr rp, mp_srcptr xp, mp_srcptr yp, mp_size_t n);
+mp_limb_pair_t _flint_mpn_mulhigh_n_normalised(mp_ptr rp, mp_srcptr xp, mp_srcptr yp, mp_size_t n);
 
 MPN_EXTRAS_INLINE
-mp_limb_pair_t flint_mpn_mulhigh_normalised(mp_ptr rp, mp_srcptr xp, mp_srcptr yp, mp_size_t n)
+mp_limb_pair_t flint_mpn_mulhigh_n_normalised(mp_ptr rp, mp_srcptr xp, mp_srcptr yp, mp_size_t n)
 {
     FLINT_ASSERT(n >= 1);
 
     if (FLINT_HAVE_MULHIGH_NORMALISED_FUNC(n))
         return flint_mpn_mulhigh_normalised_func_tab[n](rp, xp, yp);
     else
-        return _flint_mpn_mulhigh_normalised(rp, xp, yp, n);
+        return _flint_mpn_mulhigh_n_normalised(rp, xp, yp, n);
 }
 
-mp_limb_pair_t _flint_mpn_sqrhigh_normalised(mp_ptr rp, mp_srcptr xp, mp_size_t n);
+mp_limb_pair_t _flint_mpn_sqrhigh_n_normalised(mp_ptr rp, mp_srcptr xp, mp_size_t n);
 
 MPN_EXTRAS_INLINE
-mp_limb_pair_t flint_mpn_sqrhigh_normalised(mp_ptr rp, mp_srcptr xp, mp_size_t n)
+mp_limb_pair_t flint_mpn_sqrhigh_n_normalised(mp_ptr rp, mp_srcptr xp, mp_size_t n)
 {
     FLINT_ASSERT(n >= 1);
 
     if (FLINT_HAVE_SQRHIGH_NORMALISED_FUNC(n))
         return flint_mpn_sqrhigh_normalised_func_tab[n](rp, xp);
     else
-        return _flint_mpn_sqrhigh_normalised(rp, xp, n);
+        return _flint_mpn_sqrhigh_n_normalised(rp, xp, n);
 }
 
 /* division ******************************************************************/
@@ -1305,25 +1384,6 @@ flint_mpn_preinv1(mp_limb_t d1, mp_limb_t d0)
     return v;
 }
 
-/* Moller-Granlund 2/1 division: (nh, nl) = q d + r with nh < d, d normalized
-   and di = floor((B^2 - 1) / d) - B */
-#define FLINT_MPN_UDIV_QR_2BY1(q, r, nh, nl, d, di) \
-    do { \
-        mp_limb_t __q0, __r, __mask; \
-        umul_ppmm((q), __q0, (nh), (di)); \
-        add_ssaaaa((q), __q0, (q), __q0, (nh) + 1, (nl)); \
-        __r = (nl) - (q) * (d); \
-        __mask = -(mp_limb_t) (__r > __q0); \
-        (q) += __mask; \
-        __r += __mask & (d); \
-        if (FLINT_UNLIKELY(__r >= (d))) \
-        { \
-            __r -= (d); \
-            (q)++; \
-        } \
-        (r) = __r; \
-    } while (0)
-
 /* The same 3/2 division without an inverse, by one hardware 2/1 division
    of (n2, n1) by d1 and at most two corrections (a step of Knuth's
    algorithm D); only sensible where hardware division is fast
@@ -1413,6 +1473,7 @@ void _flint_mpn_tdiv_q_divconquer(mp_ptr Q, mp_srcptr A, mp_size_t An, mp_srcptr
 void flint_mpn_divapprox(mp_ptr Q, mp_srcptr A, mp_size_t An, mp_srcptr B, mp_size_t Bn);
 void flint_mpn_divapprox_fraction(mp_ptr Q, mp_srcptr A, mp_size_t An, mp_srcptr B, mp_size_t Bn, mp_size_t f);
 void flint_mpn_invapprox(mp_ptr q, mp_srcptr x, mp_size_t xn, mp_size_t n);
+mp_ptr _flint_mpn_invapprox_buf(mp_ptr U, mp_srcptr x, mp_size_t xn, mp_size_t n);
 
 #if defined(mpn_modexact_1_odd)
 MPN_EXTRAS_INLINE
@@ -1431,6 +1492,58 @@ int flint_mpn_divisible_1_odd(mp_srcptr x, mp_size_t xsize, mp_limb_t d)
     return flint_mpz_divisible_ui_p(&s, d);
 }
 #endif
+
+/* Floating-point quotients, square roots and reciprocal square roots
+   with a guard limb (divhigh.c, sqrthigh.c), the kernels shared by arf,
+   arb and nfloat. The operands are normalised fractions A = {a, an} /
+   B^an, Y = {b, bn} / B^bn in [1/2, 1) (top bit set); t is the parity of
+   the exponent of x = A 2^e. Each function writes n + 1 limbs, the lowest
+   a guard limb, which lie in [B^(n+1) / 2, B^(n+1)) and approximate
+
+     divhigh:   2^-s (A / Y) B^(n+1), returning s = [A >= Y] (so that the
+                quotient is A / Y = 2^s Q / B^(n+1); the shift is taken
+                from the operands truncated to n + 2 limbs)
+     invhigh:   the same for A = 1/2, i.e. 1/Y = 2^(s+1) Q / B^(n+1)
+     sqrthigh:  S B^(n+1) with S = sqrt(A / 2^t) in [1/2, 1), so that
+                sqrt(x) = S 2^((e + t) / 2)
+     rsqrthigh: M B^(n+1) with M = (2^(2-t) A)^(-1/2) in (1/2, 1], so that
+                1/sqrt(x) = M 2^((1 - t) - (e - t) / 2) (clamped to
+                B^(n+1) - 1 when M = 1, i.e. t = 1 and A = 1/2)
+
+   to within the absolute error bounds below (in units of the guard limb,
+   in either direction). The _exact variants compute the floor of the
+   same quantity from the full operands (the shift s of divhigh_exact
+   then from the full comparison) and return whether it is not an
+   integer, i.e. whether the floating-point result is inexact; they are
+   the fallbacks of directed rounding when the guard limb is within the
+   error bound of a rounding boundary. sqrthigh_exact_half returns more
+   precisely 0 (exact), 1 (the value within the first half unit above
+   the floor), 2 (exactly half a unit above: a tie, possible only with
+   dropped limbs of a) or 3 (above that), which decides every rounding
+   mode at n + 1 limbs (it forms the remainder of the integer root,
+   which costs for long inputs); sqrthigh_exact_rem also writes that
+   remainder X - F^2 (n + 2 limbs, zero-padded) for X the radicand of
+   the n + 1 limbs. rsqrthigh_exact requires M < 1. */
+#define FLINT_MPN_DIVHIGH_GUARD_ERR_BOUND 16
+#define FLINT_MPN_SQRTHIGH_GUARD_ERR_BOUND 32
+#define FLINT_MPN_RSQRTHIGH_GUARD_ERR_BOUND 256
+ulong flint_mpn_divhigh(nn_ptr q, nn_srcptr a, slong an, nn_srcptr b, slong bn, slong n);
+ulong flint_mpn_invhigh(nn_ptr q, nn_srcptr b, slong bn, slong n);
+int flint_mpn_divhigh_exact(nn_ptr q, ulong * s, nn_srcptr a, slong an, nn_srcptr b, slong bn, slong n);
+void flint_mpn_sqrthigh(nn_ptr s, nn_srcptr a, slong an, int t, slong n);
+int flint_mpn_sqrthigh_exact(nn_ptr s, nn_srcptr a, slong an, int t, slong n);
+int flint_mpn_sqrthigh_exact_half(nn_ptr s, nn_srcptr a, slong an, int t, slong n);
+int flint_mpn_sqrthigh_exact_rem(nn_ptr s, nn_ptr r, nn_srcptr a, slong an, int t, slong n);
+void flint_mpn_rsqrthigh(nn_ptr y, nn_srcptr a, slong an, int t, slong n);
+int flint_mpn_rsqrthigh_exact(nn_ptr y, nn_srcptr a, slong an, int t, slong n);
+/* the fixed-point Newton iteration of flint_mpn_rsqrthigh (N >= 2 limbs,
+   error below 196 units of the lowest limb at N = 4, 1.03 otherwise, 8 at
+   N = 2), which flint_mpn_rsqrthigh uses for n + 1 <=
+   FLINT_MPN_RSQRTHIGH_MP_REAL_CUTOFF result limbs and the mp_real
+   iteration beyond; exported for tuning the cutoff, and for callers in
+   that range (the kernels of arf) to skip the dispatch */
+#define FLINT_MPN_RSQRTHIGH_MP_REAL_CUTOFF 96
+void _flint_mpn_rsqrthigh_newton(nn_ptr Y, slong N, nn_srcptr a, slong an, ulong t);
 
 /* historical name of the quotient-only division */
 #define mpn_tdiv_q(qp, np, nn, dp, dn) flint_mpn_tdiv_q(qp, np, nn, dp, dn)
@@ -1532,7 +1645,7 @@ flint_mpn_tdiv_r(mp_ptr r, mp_srcptr a, mp_size_t an, mp_srcptr b, mp_size_t bn)
     mp_ptr q;
     TMP_INIT;
     TMP_START;
-    q = TMP_ALLOC((an - bn + 1) * sizeof(mp_limb_t));
+    q = (mp_ptr) TMP_ALLOC((an - bn + 1) * sizeof(mp_limb_t));
     flint_mpn_tdiv_qr(q, r, a, an, b, bn);
     TMP_END;
 }
@@ -1600,6 +1713,9 @@ void flint_mpz_mod(mpz_ptr r, mpz_srcptr a, mpz_srcptr b);
 void flint_mpz_divexact(mpz_ptr q, mpz_srcptr a, mpz_srcptr b);
 void flint_mpz_sqrtrem(mpz_ptr s, mpz_ptr r, mpz_srcptr a);
 void flint_mpz_sqrt(mpz_ptr s, mpz_srcptr a);
+void flint_mpz_gcd(mpz_ptr g, mpz_srcptr a, mpz_srcptr b);
+void flint_mpz_gcdext(mpz_ptr g, mpz_ptr s, mpz_ptr t, mpz_srcptr a, mpz_srcptr b);
+int flint_mpz_invert(mpz_ptr r, mpz_srcptr x, mpz_srcptr n);
 
 mp_size_t _flint_mpn_sqrtrem(mp_ptr s, mp_ptr r, mp_srcptr a, mp_size_t an);
 
@@ -1681,8 +1797,105 @@ int flint_mpn_factor_trial_tree(slong * factors, mp_srcptr x, mp_size_t xsize, s
 
 /* greatest common divisor ***************************************************/
 
-mp_size_t flint_mpn_gcd_full2(mp_ptr gp, mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn, mp_ptr scr);
-mp_size_t flint_mpn_gcd_full(mp_ptr gp, mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn);
+/* gcd and extended gcd of nonzero normalised values, in any order; the
+   inputs are not modified */
+mp_size_t flint_mpn_gcd(mp_ptr gp, mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn);
+mp_size_t flint_mpn_gcdext(mp_ptr gp, mp_ptr sp, mp_size_t * sn, mp_srcptr ap, mp_size_t an, mp_srcptr bp, mp_size_t bn);
+
+/* deprecated aliases */
+#define flint_mpn_gcd_full flint_mpn_gcd
+#define flint_mpn_gcd_full2(gp, ap, an, bp, bn, scr) flint_mpn_gcd(gp, ap, an, bp, bn)
+
+/* the same with the interfaces of GMP's mpn_gcd and mpn_gcdext (ported
+   from GMP, using FLINT's multiplication and division and fft_small
+   transforms in the half-gcd matrix products): un >= vn > 0, the inputs
+   are destroyed; see the documentation */
+mp_size_t _flint_mpn_gcd_inplace(mp_ptr gp, mp_ptr up, mp_size_t un, mp_ptr vp, mp_size_t vn);
+mp_size_t _flint_mpn_gcdext_inplace(mp_ptr gp, mp_ptr sp, mp_size_t * sn, mp_ptr up, mp_size_t un, mp_ptr vp, mp_size_t vn);
+
+/* gcd of a vector (content): of the single limbs x[0], ..., x[len - 1] and
+   g (zero allowed), respectively of the normalised values {xp[i], xn[i]}
+   (xn[i] = 0 for zero) and {g, gn} (gn = 0 for none) */
+ulong flint_mpn_gcd_vec_1(mp_srcptr x, slong len, ulong g);
+mp_size_t flint_mpn_gcd_vec(mp_ptr g, mp_size_t gn, const mp_srcptr * xp, const mp_size_t * xn, slong len);
+
+/* gcd of two odd two-limb values: GMP's (assembly) mpn_gcd_22 if available,
+   which returns GMP's mp_double_limb_t, else a port of its C version */
+#if FLINT_HAVE_NATIVE_mpn_gcd_22
+typedef struct { mp_limb_t d0, d1; } flint_mpn_double_limb_t;
+# define mpn_gcd_22 __gmpn_gcd_22
+flint_mpn_double_limb_t mpn_gcd_22(mp_limb_t, mp_limb_t, mp_limb_t, mp_limb_t);
+MPN_EXTRAS_INLINE void
+_flint_mpn_gcd_22(mp_ptr g, mp_limb_t u1, mp_limb_t u0, mp_limb_t v1, mp_limb_t v0)
+{
+    flint_mpn_double_limb_t t = mpn_gcd_22(u1, u0, v1, v0);
+    g[0] = t.d0;
+    g[1] = t.d1;
+}
+#else
+void _flint_mpn_gcd_22(mp_ptr g, mp_limb_t u1, mp_limb_t u0, mp_limb_t v1, mp_limb_t v0);
+#endif
+
+/* Half-gcd (HGCD) internals, following GMP's mpn_hgcd* functions. A matrix
+   M = (p00, p01; p10, p11) with entries of n limbs (of allocation alloc),
+   respectively a single-limb matrix (u00, u01; u10, u11). */
+typedef struct
+{
+    mp_limb_t u[2][2];
+}
+flint_mpn_hgcd_matrix1_struct;
+
+typedef struct
+{
+    mp_size_t alloc;
+    mp_size_t n;
+    mp_ptr p[2][2];
+}
+flint_mpn_hgcd_matrix_struct;
+
+#define FLINT_MPN_HGCD_MATRIX_INIT_ITCH(n) (4 * (((n) + 1) / 2 + 1))
+#define FLINT_MPN_GCDEXT_LEHMER_N_ITCH(n) (4 * (n) + 3)
+
+typedef void _flint_mpn_gcd_subdiv_step_hook(void * ctx, mp_srcptr gp, mp_size_t gn, mp_srcptr qp, mp_size_t qn, int d);
+
+typedef struct
+{
+    /* result parameters */
+    mp_ptr gp;
+    mp_size_t gn;
+    mp_ptr up;
+    mp_size_t * usize;
+    /* cofactors updated in the hook */
+    mp_size_t un;
+    mp_ptr u0;
+    mp_ptr u1;
+    mp_ptr tp;
+}
+_flint_mpn_gcdext_ctx_struct;
+
+int _flint_mpn_hgcd2(mp_limb_t ah, mp_limb_t al, mp_limb_t bh, mp_limb_t bl, flint_mpn_hgcd_matrix1_struct * M);
+mp_size_t _flint_mpn_hgcd_mul_matrix1_vector(const flint_mpn_hgcd_matrix1_struct * M, mp_ptr rp, mp_srcptr ap, mp_ptr bp, mp_size_t n);
+mp_size_t _flint_mpn_hgcd_mul_matrix1_inverse_vector(const flint_mpn_hgcd_matrix1_struct * M, mp_ptr rp, mp_srcptr ap, mp_ptr bp, mp_size_t n);
+
+void _flint_mpn_hgcd_matrix_init(flint_mpn_hgcd_matrix_struct * M, mp_size_t n, mp_ptr p);
+void _flint_mpn_hgcd_matrix_update_q(flint_mpn_hgcd_matrix_struct * M, mp_srcptr qp, mp_size_t qn, unsigned int col, mp_ptr tp);
+void _flint_mpn_hgcd_matrix_mul_1(flint_mpn_hgcd_matrix_struct * M, const flint_mpn_hgcd_matrix1_struct * M1, mp_ptr tp);
+void _flint_mpn_hgcd_matrix_mul(flint_mpn_hgcd_matrix_struct * M, const flint_mpn_hgcd_matrix_struct * M1, mp_ptr tp);
+mp_size_t _flint_mpn_hgcd_matrix_adjust(const flint_mpn_hgcd_matrix_struct * M, mp_size_t n, mp_ptr ap, mp_ptr bp, mp_size_t p, mp_ptr tp);
+mp_size_t _flint_mpn_hgcd_matrix22_mul_strassen_itch(mp_size_t rn, mp_size_t mn);
+void _flint_mpn_hgcd_matrix22_mul_strassen(mp_ptr r0, mp_ptr r1, mp_ptr r2, mp_ptr r3, mp_size_t rn, mp_srcptr m0, mp_srcptr m1, mp_srcptr m2, mp_srcptr m3, mp_size_t mn, mp_ptr tp);
+
+mp_size_t _flint_mpn_gcd_subdiv_step(mp_ptr ap, mp_ptr bp, mp_size_t n, mp_size_t s, _flint_mpn_gcd_subdiv_step_hook * hook, void * ctx, mp_ptr tp);
+mp_size_t _flint_mpn_hgcd_step(mp_size_t n, mp_ptr ap, mp_ptr bp, mp_size_t s, flint_mpn_hgcd_matrix_struct * M, mp_ptr tp);
+mp_size_t _flint_mpn_hgcd_itch(mp_size_t n);
+mp_size_t _flint_mpn_hgcd(mp_ptr ap, mp_ptr bp, mp_size_t n, flint_mpn_hgcd_matrix_struct * M, mp_ptr tp);
+mp_size_t _flint_mpn_hgcd_appr_itch(mp_size_t n);
+int _flint_mpn_hgcd_appr(mp_ptr ap, mp_ptr bp, mp_size_t n, flint_mpn_hgcd_matrix_struct * M, mp_ptr tp);
+mp_size_t _flint_mpn_hgcd_reduce_itch(mp_size_t n, mp_size_t p);
+mp_size_t _flint_mpn_hgcd_reduce(flint_mpn_hgcd_matrix_struct * M, mp_ptr ap, mp_ptr bp, mp_size_t n, mp_size_t p, mp_ptr tp);
+
+void _flint_mpn_gcdext_hook(void * p, mp_srcptr gp, mp_size_t gn, mp_srcptr qp, mp_size_t qn, int d);
+mp_size_t _flint_mpn_gcdext_lehmer_n(mp_ptr gp, mp_ptr up, mp_size_t * usize, mp_ptr ap, mp_ptr bp, mp_size_t n, mp_ptr tp);
 
 /* modular arithmetic ********************************************************/
 
@@ -1842,6 +2055,15 @@ t##quotient_found:                                                          \
 FLINT_DLL extern slong flint_mpn_mul_complex_fft_cutoff;
 FLINT_DLL extern slong flint_mpn_sqr_complex_fft_cutoff;
 
+/* Size in limbs (of the shorter operand) from which the full, low and
+   windowed products of a real or imaginary operand -- some part zero --
+   use the transformed path, which transforms only the nonzero parts:
+   an operand with a single nonzero part is transformed once for both
+   output parts. The first serves the full and low products, the
+   second the windows with lo > 0. */
+FLINT_DLL extern slong flint_mpn_mul_complex_sparse_fft_cutoff;
+FLINT_DLL extern slong flint_mpn_mulmid_complex_sparse_fft_cutoff;
+
 /* Complex multiplication with separate sign bits (0 = nonnegative):
    zr + i zi = (ar + i ai) (br + i bi), outputs being exact magnitudes
    and signs.
@@ -1913,6 +2135,89 @@ int flint_mpn_sqr_complex_fft_small(nn_ptr zr, slong * zr_len,
     nn_ptr zi, slong * zi_len,
     nn_srcptr ar, mp_size_t arn, int ar_sgn,
     nn_srcptr ai, mp_size_t ain, int ai_sgn);
+/* Low products: zr and zi receive the real and imaginary parts of the
+   product mod B^n, as n-limb two's-complement residues (no sign). The
+   inputs are as for the full products (magnitudes of any lengths >= 1
+   limb with sign bits); only their low n limbs are read. zr and zi must
+   not overlap each other or the inputs. */
+FLINT_DLL extern slong flint_mpn_mullow_complex_fft_cutoff;
+FLINT_DLL extern slong flint_mpn_sqrlow_complex_fft_cutoff;
+
+void flint_mpn_mullow_complex(nn_ptr zr, nn_ptr zi, mp_size_t n,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn,
+    nn_srcptr br, mp_size_t brn, int br_sgn,
+    nn_srcptr bi, mp_size_t bin, int bi_sgn);
+void flint_mpn_sqrlow_complex(nn_ptr zr, nn_ptr zi, mp_size_t n,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn);
+void flint_mpn_mullow_complex_classical(nn_ptr zr, nn_ptr zi, mp_size_t n,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn,
+    nn_srcptr br, mp_size_t brn, int br_sgn,
+    nn_srcptr bi, mp_size_t bin, int bi_sgn);
+void flint_mpn_mullow_complex_karatsuba(nn_ptr zr, nn_ptr zi, mp_size_t n,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn,
+    nn_srcptr br, mp_size_t brn, int br_sgn,
+    nn_srcptr bi, mp_size_t bin, int bi_sgn);
+int flint_mpn_mullow_complex_fft_small(nn_ptr zr, nn_ptr zi, mp_size_t n,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn,
+    nn_srcptr br, mp_size_t brn, int br_sgn,
+    nn_srcptr bi, mp_size_t bin, int bi_sgn);
+void flint_mpn_sqrlow_complex_classical(nn_ptr zr, nn_ptr zi, mp_size_t n,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn);
+void flint_mpn_sqrlow_complex_karatsuba(nn_ptr zr, nn_ptr zi, mp_size_t n,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn);
+int flint_mpn_sqrlow_complex_fft_small(nn_ptr zr, nn_ptr zi, mp_size_t n,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn);
+
+/* Windowed products: limbs [lo, hi) of the real and imaginary parts as
+   two's-complement windows (hi - lo limbs each), equal to
+   floor(x / B^lo) + e mod B^(hi - lo) for each exact part x with e = 0
+   for lo = 0, |e| <= 1 on the transformed path and
+   |e| < 4 (m + 1) 2^FLINT_BITS otherwise, m = min(max(arn, ain),
+   max(brn, bin)). Inputs as for the low products. */
+FLINT_DLL extern slong flint_mpn_mulmid_complex_fft_cutoff;
+FLINT_DLL extern slong flint_mpn_sqrmid_complex_fft_cutoff;
+
+void flint_mpn_mulmid_complex(nn_ptr zr, nn_ptr zi, mp_size_t lo, mp_size_t hi,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn,
+    nn_srcptr br, mp_size_t brn, int br_sgn,
+    nn_srcptr bi, mp_size_t bin, int bi_sgn);
+void flint_mpn_sqrmid_complex(nn_ptr zr, nn_ptr zi, mp_size_t lo, mp_size_t hi,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn);
+void flint_mpn_mulmid_complex_classical(nn_ptr zr, nn_ptr zi, mp_size_t lo, mp_size_t hi,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn,
+    nn_srcptr br, mp_size_t brn, int br_sgn,
+    nn_srcptr bi, mp_size_t bin, int bi_sgn);
+void flint_mpn_mulmid_complex_karatsuba(nn_ptr zr, nn_ptr zi, mp_size_t lo, mp_size_t hi,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn,
+    nn_srcptr br, mp_size_t brn, int br_sgn,
+    nn_srcptr bi, mp_size_t bin, int bi_sgn);
+int flint_mpn_mulmid_complex_fft_small(nn_ptr zr, nn_ptr zi, mp_size_t lo, mp_size_t hi,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn,
+    nn_srcptr br, mp_size_t brn, int br_sgn,
+    nn_srcptr bi, mp_size_t bin, int bi_sgn);
+void flint_mpn_sqrmid_complex_classical(nn_ptr zr, nn_ptr zi, mp_size_t lo, mp_size_t hi,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn);
+void flint_mpn_sqrmid_complex_karatsuba(nn_ptr zr, nn_ptr zi, mp_size_t lo, mp_size_t hi,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn);
+int flint_mpn_sqrmid_complex_fft_small(nn_ptr zr, nn_ptr zi, mp_size_t lo, mp_size_t hi,
+    nn_srcptr ar, mp_size_t arn, int ar_sgn,
+    nn_srcptr ai, mp_size_t ain, int ai_sgn);
+
 void flint_mpn_mulhigh_n_complex(nn_ptr zr, int * zr_sgn, nn_ptr zi,
     int * zi_sgn, nn_srcptr ar, int ar_sgn, nn_srcptr ai, int ai_sgn,
     nn_srcptr br, int br_sgn, nn_srcptr bi, int bi_sgn, mp_size_t n);

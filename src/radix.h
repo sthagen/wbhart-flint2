@@ -29,16 +29,6 @@ extern "C" {
 
 typedef struct
 {
-    ulong m;
-    unsigned int e;
-    unsigned int c;
-}
-n_div_precomp_struct;
-
-typedef n_div_precomp_struct n_div_precomp_t[1];
-
-typedef struct
-{
     ulong a;
     ulong b;
 }
@@ -55,6 +45,9 @@ typedef struct
     unsigned int bval;  /* Binary valuation of b */
     n_pair_struct * bpow_oddinv;    /* Inverses of (b>>bval)^k */
     ulong (*val_func)(ulong, const void *);  /* Function to compute digit valuation */
+    ulong exp_inv;      /* Magic multiplier for floor(x / exp), see radix_div_exp */
+    unsigned int exp_shift;
+    n_div_precomp_struct exp_div;   /* General division by exp */
     /* Extended data which may be used by some ring contexts */
     slong trunc_limbs;
     slong trunc_digits;
@@ -104,7 +97,7 @@ RADIX_INLINE ulong radix_size_digits(nn_srcptr x, slong n, const radix_t radix)
     while (n > 0 && x[n - 1] == 0)
         n--;
 
-    return (n == 0) ? 0 : _radix_size_digits_1(x[n - 1], radix);
+    return (n == 0) ? 0 : _radix_size_digits(x, n, radix);
 }
 
 RADIX_INLINE ulong _radix_valuation_digits_1(ulong c, const radix_t radix)
@@ -191,17 +184,69 @@ _radix_mulmid_pairs_below(slong an, slong bn, slong k)
 /* Tuning: the classical algorithm costs about one unit per limb product
    while the FFT (or Kronecker) algorithm costs roughly a constant number
    of units per input limb regardless of the requested slice. The ratio
-   is chosen so that a balanced full product switches at 80 limbs; a
+   is the measured crossover [*]; a
    truncated product (a high product for a floating-point multiplication,
    or a product with a short operand) needs proportionally fewer limb
-   products and stays classical for longer. */
+   products and stays classical for longer. With fft_small, the input
+   limbs are counted as radix_mulmid_fft_small uses them, see
+   _radix_mulmid_fft_length.
+
+  [*] with fft_small, it is the same for balanced full products, Newton
+  middle products and short slices of a long operand, but depends on the
+  machine (50 on Zen 4, 60 on Ice Lake and Sapphire Rapids, 80 on Cascade
+  Lake, 85 on Apple M4), hence the parameter
+  FLINT_RADIX_MULMID_FFT_SMALL_CUTOFF_RATIO, which every flint-mparam.h
+  must define
+   */
+#ifndef FLINT_RADIX_MULMID_FFT_SMALL_CUTOFF_RATIO
+# error "flint-mparam.h must define FLINT_RADIX_MULMID_FFT_SMALL_CUTOFF_RATIO"
+#endif
 #if FLINT_HAVE_FFT_SMALL
-#define RADIX_MULMID_FFT_CUTOFF_RATIO 40
+#define RADIX_MULMID_FFT_CUTOFF_RATIO FLINT_RADIX_MULMID_FFT_SMALL_CUTOFF_RATIO
 #else
 /* Kronecker substitution pads each limb to two words, so the crossover
    is much later (about 350 limbs for a balanced full product). */
 #define RADIX_MULMID_FFT_CUTOFF_RATIO 175
 #endif
+
+/* The length of the convolution radix_mulmid_fft_small computes for the
+   slice [lo, hi): the operands lose their limbs above hi and the low limbs
+   which only meet the other operand below lo, and a slice shorter than
+   the longer operand is computed as a transposed product, at the cost of
+   a product of the shorter operand and the slice. */
+RADIX_INLINE slong
+_radix_mulmid_fft_length(slong an, slong bn, slong lo, slong hi)
+{
+    slong t;
+
+    an = FLINT_MIN(an, hi);
+    bn = FLINT_MIN(bn, hi);
+    hi = FLINT_MIN(hi, an + bn - 1);
+
+    if (lo >= hi)
+        return 0;
+
+    t = lo - (bn - 1);
+    if (t > 0)
+    {
+        an -= t;
+        lo -= t;
+        hi -= t;
+    }
+
+    t = lo - (an - 1);
+    if (t > 0)
+    {
+        bn -= t;
+        lo -= t;
+        hi -= t;
+    }
+
+    if (hi - lo < FLINT_MAX(an, bn))
+        return FLINT_MIN(an, bn) + (hi - lo);
+    else
+        return an + bn;
+}
 
 RADIX_INLINE void
 radix_mulmid(nn_ptr res, nn_srcptr a, slong an, nn_srcptr b, slong bn, slong lo, slong hi, const radix_t radix)
@@ -218,12 +263,15 @@ radix_mulmid(nn_ptr res, nn_srcptr a, slong an, nn_srcptr b, slong bn, slong lo,
        below lo which the classical algorithm computes for carries */
     work = _radix_mulmid_pairs_below(an, bn, hi) - _radix_mulmid_pairs_below(an, bn, FLINT_MAX(lo - 1, 0));
 
+#if FLINT_HAVE_FFT_SMALL
+    if (work < (double) RADIX_MULMID_FFT_CUTOFF_RATIO * (double) _radix_mulmid_fft_length(an, bn, lo, hi))
+        radix_mulmid_classical(res, a, an, b, bn, lo, hi, radix);
+    else
+        radix_mulmid_fft_small(res, a, an, b, bn, lo, hi, radix);
+#else
     if (work < (double) RADIX_MULMID_FFT_CUTOFF_RATIO * (double) (an + bn))
         radix_mulmid_classical(res, a, an, b, bn, lo, hi, radix);
     else
-#if FLINT_HAVE_FFT_SMALL
-        radix_mulmid_fft_small(res, a, an, b, bn, lo, hi, radix);
-#else
         radix_mulmid_KS(res, a, an, b, bn, lo, hi, radix);
 #endif
 }
@@ -505,169 +553,31 @@ int radix_integer_is_square(const radix_integer_t x, const radix_t radix);
 
 /* Utilities */
 
-RADIX_INLINE void
-n_div_precomp_init(n_div_precomp_t pre, ulong d)
-{
-    pre->e = FLINT_BIT_COUNT(d) - 1;
-
-    if ((d & (d - 1)) == 0)
-    {
-        pre->m = 0;
-        pre->c = 0;
-    }
-    else
-    {
-        ulong q, r;
-        udiv_qrnnd(q, r, UWORD(1) << pre->e, 0, d);
-        if (d - r < (UWORD(1) << pre->e))
-        {
-            pre->m = q + 1;
-            pre->c = 0;
-        }
-        else
-        {
-            pre->m = q;
-            pre->c = 1;
-        }
-    }
-}
-
+/*
+    floor(x / exp) without hardware division. For exp > 2 this is one
+    64 x 64 -> 128 multiplication by exp_inv = ceil(2^(62 + l) / exp),
+    l = ceil(log2(exp)), followed by a shift; by the Granlund-Montgomery
+    bound it is exact for x < 2^62. Larger x take the general route.
+*/
 RADIX_INLINE ulong
-n_div_precomp_m0(ulong x, const n_div_precomp_t pre)
+radix_div_exp(ulong x, const radix_t radix)
 {
-    return x >> pre->e;
+    if (radix->exp <= 2)
+        return x >> (radix->exp - 1);
+    if (FLINT_UNLIKELY(x >> (FLINT_BITS - 2)))
+        return n_div_precomp(x, &radix->exp_div);
+    return n_mulhi(x, radix->exp_inv) >> radix->exp_shift;
 }
 
+/* q = floor(x / exp), *r = x mod exp */
 RADIX_INLINE ulong
-n_div_precomp_c0(ulong x, const n_div_precomp_t pre)
+radix_divrem_exp(ulong * r, ulong x, const radix_t radix)
 {
-    return n_mulhi(x, pre->m) >> pre->e;
-}
-
-RADIX_INLINE ulong n_incsat(ulong x)
-{
-    ulong t = x + 1;
-    return (t > x) ? t : x;
-}
-
-/* Assumes x != UWORD_MAX */
-RADIX_INLINE ulong
-n_div_precomp_c1_bounded(ulong x, const n_div_precomp_t pre)
-{
-    return n_mulhi(x + 1, pre->m) >> pre->e;
-}
-
-RADIX_INLINE ulong
-n_div_precomp_c1(ulong x, const n_div_precomp_t pre)
-{
-    return n_mulhi(n_incsat(x), pre->m) >> pre->e;
-}
-
-RADIX_INLINE ulong
-n_div_precomp(ulong x, const n_div_precomp_t pre)
-{
-    if (pre->m == 0)
-        return x >> pre->e;
-    else if (pre->c == 0)
-        return n_mulhi(x, pre->m) >> pre->e;
-    else
-        return n_mulhi(n_incsat(x), pre->m) >> pre->e;
-}
-
-RADIX_INLINE ulong
-n_div_precomp_bounded(ulong x, const n_div_precomp_t pre)
-{
-    if (pre->m == 0)
-        return x >> pre->e;
-    else if (pre->c == 0)
-        return n_mulhi(x, pre->m) >> pre->e;
-    else
-        return n_mulhi(x + 1, pre->m) >> pre->e;
-}
-
-RADIX_INLINE ulong
-n_rem_precomp_m0(ulong x, ulong FLINT_UNUSED(d), const n_div_precomp_t pre)
-{
-    return x & ((UWORD(1) << pre->e) - 1);
-}
-
-RADIX_INLINE ulong
-n_rem_precomp_c0(ulong x, ulong d, const n_div_precomp_t pre)
-{
-    return x - d * n_div_precomp_c0(x, pre);
-}
-
-RADIX_INLINE ulong
-n_rem_precomp_c1(ulong x, ulong d, const n_div_precomp_t pre)
-{
-    return x - d * n_div_precomp_c1(x, pre);
-}
-
-RADIX_INLINE ulong
-n_rem_precomp_bounded(ulong x, ulong d, const n_div_precomp_t pre)
-{
-    return x - d * n_div_precomp_bounded(x, pre);
-}
-
-RADIX_INLINE ulong
-n_rem_precomp_c1_bounded(ulong x, ulong d, const n_div_precomp_t pre)
-{
-    return x - d * n_div_precomp_c1_bounded(x, pre);
-}
-
-RADIX_INLINE ulong
-n_rem_precomp(ulong x, ulong d, const n_div_precomp_t pre)
-{
-    return x - d * n_div_precomp(x, pre);
-}
-
-RADIX_INLINE ulong
-n_divrem_precomp_m0(ulong * r, ulong x, ulong d, const n_div_precomp_t pre)
-{
-    ulong q = n_div_precomp_m0(x, pre);
-    *r = x - d * q;
+    ulong q = radix_div_exp(x, radix);
+    *r = x - q * radix->exp;
     return q;
 }
 
-RADIX_INLINE ulong
-n_divrem_precomp_c0(ulong * r, ulong x, ulong d, const n_div_precomp_t pre)
-{
-    ulong q = n_div_precomp_c0(x, pre);
-    *r = x - d * q;
-    return q;
-}
-
-RADIX_INLINE ulong
-n_divrem_precomp_c1(ulong * r, ulong x, ulong d, const n_div_precomp_t pre)
-{
-    ulong q = n_div_precomp_c1(x, pre);
-    *r = x - d * q;
-    return q;
-}
-
-RADIX_INLINE ulong
-n_divrem_precomp_c1_bounded(ulong * r, ulong x, ulong d, const n_div_precomp_t pre)
-{
-    ulong q = n_div_precomp_c1_bounded(x, pre);
-    *r = x - d * q;
-    return q;
-}
-
-RADIX_INLINE ulong
-n_divrem_precomp(ulong * r, ulong x, ulong d, const n_div_precomp_t pre)
-{
-    ulong q = n_div_precomp(x, pre);
-    *r = x - d * q;
-    return q;
-}
-
-RADIX_INLINE ulong
-n_divrem_precomp_bounded(ulong * r, ulong x, ulong d, const n_div_precomp_t pre)
-{
-    ulong q = n_div_precomp_bounded(x, pre);
-    *r = x - d * q;
-    return q;
-}
 
 
 #ifdef __cplusplus

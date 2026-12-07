@@ -359,6 +359,11 @@ _gr_ca_set_other(ca_t res, gr_srcptr x, gr_ctx_t x_ctx, gr_ctx_t ctx)
                 return (ok == T_FALSE) ? GR_DOMAIN : GR_UNABLE;
             }
 
+        case GR_CTX_RR_ARB:
+            return gr_generic_set_arb(res, x, ctx);
+
+        case GR_CTX_CC_ACB:
+            return gr_generic_set_acb(res, x, ctx);
     }
 
     return gr_generic_set_other(res, x, x_ctx, ctx);
@@ -1548,6 +1553,9 @@ _gr_ca_poly_roots(gr_vec_t roots, fmpz_vec_t mult, const gr_poly_t poly, int fla
 static int
 _gr_ca_mat_mul(ca_mat_t res, const ca_mat_t x, const ca_mat_t y, gr_ctx_t ctx)
 {
+    if (x->c != y->r || res->r != x->r || res->c != y->c)
+        return GR_DOMAIN;
+
     ca_mat_mul(res, x, y, GR_CA_CTX(ctx));
     return GR_SUCCESS;
 }

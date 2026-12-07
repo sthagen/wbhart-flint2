@@ -239,6 +239,65 @@ flint_bitcnt_t FLINT_BIT_COUNT(ulong x)
   } while (0)
 #endif
 
+/* (wider chains, for the dense-table kernels of mp_real: composed from
+   the eight-limb chains and a carry; inline assembly with nine or more
+   early-clobber outputs exceeds what the register allocator can satisfy
+   at low optimization levels, "asm operand has impossible constraints"
+   with gcc 13 at -O1 -march=native) */
+#if !defined(add_sssssssssaaaaaaaaaaaaaaaaaa)
+# define add_sssssssssaaaaaaaaaaaaaaaaaa(s8, s7, s6, s5, s4, s3, s2, s1, s0, a8, a7, a6, a5, a4, a3, a2, a1, a0, b8, b7, b6, b5, b4, b3, b2, b1, b0) \
+  do { \
+    ulong __t29 = 0; \
+    add_ssssssssaaaaaaaaaaaaaaaa(__t29, s6, s5, s4, s3, s2, s1, s0, (ulong) 0, a6, a5, a4, a3, a2, a1, a0, (ulong) 0, b6, b5, b4, b3, b2, b1, b0); \
+    add_ssaaaa(s8, s7, a8, a7, b8, b7); \
+    add_ssaaaa(s8, s7, s8, s7, (ulong) 0, __t29); \
+  } while (0)
+
+# define sub_dddddddddmmmmmmmmmsssssssss(s8, s7, s6, s5, s4, s3, s2, s1, s0, a8, a7, a6, a5, a4, a3, a2, a1, a0, b8, b7, b6, b5, b4, b3, b2, b1, b0) \
+  do { \
+    ulong __t39, __t49; \
+    sub_ddddddddmmmmmmmmssssssss(__t39, s6, s5, s4, s3, s2, s1, s0, (ulong) 0, a6, a5, a4, a3, a2, a1, a0, (ulong) 0, b6, b5, b4, b3, b2, b1, b0); \
+    sub_ddmmss(__t49, s7, (ulong) 0, a7, (ulong) 0, b7); \
+    sub_ddmmss(s8, s7, (a8) - (b8), s7, -__t49, -__t39); \
+  } while (0)
+#endif
+
+#if !defined(add_ssssssssssaaaaaaaaaaaaaaaaaaaa)
+# define add_ssssssssssaaaaaaaaaaaaaaaaaaaa(s9, s8, s7, s6, s5, s4, s3, s2, s1, s0, a9, a8, a7, a6, a5, a4, a3, a2, a1, a0, b9, b8, b7, b6, b5, b4, b3, b2, b1, b0) \
+  do { \
+    ulong __t30 = 0; \
+    add_sssssssssaaaaaaaaaaaaaaaaaa(__t30, s7, s6, s5, s4, s3, s2, s1, s0, (ulong) 0, a7, a6, a5, a4, a3, a2, a1, a0, (ulong) 0, b7, b6, b5, b4, b3, b2, b1, b0); \
+    add_ssaaaa(s9, s8, a9, a8, b9, b8); \
+    add_ssaaaa(s9, s8, s9, s8, (ulong) 0, __t30); \
+  } while (0)
+
+# define sub_ddddddddddmmmmmmmmmmssssssssss(s9, s8, s7, s6, s5, s4, s3, s2, s1, s0, a9, a8, a7, a6, a5, a4, a3, a2, a1, a0, b9, b8, b7, b6, b5, b4, b3, b2, b1, b0) \
+  do { \
+    ulong __t40, __t50; \
+    sub_dddddddddmmmmmmmmmsssssssss(__t40, s7, s6, s5, s4, s3, s2, s1, s0, (ulong) 0, a7, a6, a5, a4, a3, a2, a1, a0, (ulong) 0, b7, b6, b5, b4, b3, b2, b1, b0); \
+    sub_ddmmss(__t50, s8, (ulong) 0, a8, (ulong) 0, b8); \
+    sub_ddmmss(s9, s8, (a9) - (b9), s8, -__t50, -__t40); \
+  } while (0)
+#endif
+
+#if !defined(add_sssssssssssaaaaaaaaaaaaaaaaaaaaaa)
+# define add_sssssssssssaaaaaaaaaaaaaaaaaaaaaa(s10, s9, s8, s7, s6, s5, s4, s3, s2, s1, s0, a10, a9, a8, a7, a6, a5, a4, a3, a2, a1, a0, b10, b9, b8, b7, b6, b5, b4, b3, b2, b1, b0) \
+  do { \
+    ulong __t31 = 0; \
+    add_ssssssssssaaaaaaaaaaaaaaaaaaaa(__t31, s8, s7, s6, s5, s4, s3, s2, s1, s0, (ulong) 0, a8, a7, a6, a5, a4, a3, a2, a1, a0, (ulong) 0, b8, b7, b6, b5, b4, b3, b2, b1, b0); \
+    add_ssaaaa(s10, s9, a10, a9, b10, b9); \
+    add_ssaaaa(s10, s9, s10, s9, (ulong) 0, __t31); \
+  } while (0)
+
+# define sub_dddddddddddmmmmmmmmmmmsssssssssss(s10, s9, s8, s7, s6, s5, s4, s3, s2, s1, s0, a10, a9, a8, a7, a6, a5, a4, a3, a2, a1, a0, b10, b9, b8, b7, b6, b5, b4, b3, b2, b1, b0) \
+  do { \
+    ulong __t41, __t51; \
+    sub_ddddddddddmmmmmmmmmmssssssssss(__t41, s8, s7, s6, s5, s4, s3, s2, s1, s0, (ulong) 0, a8, a7, a6, a5, a4, a3, a2, a1, a0, (ulong) 0, b8, b7, b6, b5, b4, b3, b2, b1, b0); \
+    sub_ddmmss(__t51, s9, (ulong) 0, a9, (ulong) 0, b9); \
+    sub_ddmmss(s10, s9, (a10) - (b10), s9, -__t51, -__t41); \
+  } while (0)
+#endif
+
 #if !defined(MPN_INCR_U)
 # if FLINT_WANT_ASSERT
 #  define MPN_INCR_U(ptr, size, incr) \
@@ -289,6 +348,9 @@ flint_bitcnt_t FLINT_BIT_COUNT(ulong x)
 
 /* Division */
 #if !defined(udiv_qrnnd)
+/* No two-by-one division instruction (arm64, or x86 without assembly):
+   udiv_qrnnd is the C code below, slow enough that some loops avoid it. */
+# define FLINT_UDIV_QRNND_GENERIC 1
 # define udiv_qrnnd_int(q, r, n1, n0, d) \
   do { \
     ulong __d1, __d0, __q1, __q0, __r1, __r0, __m; \
@@ -369,22 +431,85 @@ flint_bitcnt_t FLINT_BIT_COUNT(ulong x)
   } while (0)
 #endif
 
+/* Products of one- and two-word operands, words listed most significant
+   first: full 2x1 and 2x2 products, low two and low three words of a 2x2
+   product, and the square of a two-word integer */
+
+#define FLINT_MPN_MUL_2X1(r2, r1, r0, a1, a0, b0)           \
+    do {                                                    \
+        ulong t1;                                           \
+        umul_ppmm(r1, r0, a0, b0);                          \
+        umul_ppmm(r2, t1, a1, b0);                          \
+        add_ssaaaa(r2, r1, r2, r1, 0, t1);                  \
+    } while (0)
+
+#define FLINT_MPN_MUL_2X2(r3, r2, r1, r0, a1, a0, b1, b0)   \
+    do {                                                                  \
+        ulong __v1, __v2, __u1, __u2;                                     \
+        ulong __r3, __r2, __r1, __r0;                                     \
+        ulong __a1 = (a1), __a0 = (a0), __b1 = (b1), __b0 = (b0);         \
+        umul_ppmm(__r1, __r0, __a0, __b0);                                \
+        umul_ppmm(__r3, __r2, __a1, __b1);                                \
+        umul_ppmm(__v2, __v1, __a0, __b1);                                \
+        add_sssaaaaaa(__r3, __r2, __r1, __r3, __r2, __r1, 0, __v2, __v1); \
+        umul_ppmm(__u2, __u1, __a1, __b0);                                \
+        add_sssaaaaaa(__r3, __r2, __r1, __r3, __r2, __r1, 0, __u2, __u1); \
+        (r0) = __r0; (r1) = __r1; (r2) = __r2; (r3) = __r3;               \
+    } while (0)
+
+/* Low two words of 2x2 product */
+#define FLINT_MPN_MULLOW_2X2(r1, r0, a1, a0, b1, b0) \
+    do { \
+        umul_ppmm(r1, r0, a0, b0); \
+        (r1) += (a0) * (b1) + (a1) * (b0); \
+    } while (0)
+
+/* Low three words of 2x2 product */
+#define FLINT_MPN_MUL_3P2X2(r2, r1, r0, a1, a0, b1, b0)                \
+    do {                                                               \
+        ulong __t1, __t2, __u1, __u2;                                  \
+        ulong __r2, __r1, __r0;                                        \
+        ulong __a1 = (a1), __a0 = (a0), __b1 = (b1), __b0 = (b0);      \
+        umul_ppmm(__r1, __r0, __a0, __b0);                             \
+        __r2 = __a1 * __b1;                                            \
+        umul_ppmm(__t2, __t1, __a0, __b1);                             \
+        add_ssaaaa(__r2, __r1, __r2, __r1, __t2, __t1);                \
+        umul_ppmm(__u2, __u1, __a1, __b0);                             \
+        add_ssaaaa(__r2, __r1, __r2, __r1, __u2, __u1);                \
+        (r0) = __r0; (r1) = __r1; (r2) = __r2;                         \
+    } while (0)
+
+#define FLINT_MPN_SQR_2X2(r3, r2, r1, r0, a1, a0)   \
+    do {                                                                     \
+        ulong __u1, __u2, __u3;                                              \
+        ulong __r3, __r2, __r1, __r0;                                        \
+        ulong __a1 = (a1), __a0 = (a0);                                      \
+        umul_ppmm(__u2, __u1, __a0, __a1);                                   \
+        add_sssaaaaaa(__u3, __u2, __u1, 0, __u2, __u1, 0, __u2, __u1);       \
+        umul_ppmm(__r1, __r0, __a0, __a0);                                   \
+        umul_ppmm(__r3, __r2, __a1, __a1);                                   \
+        add_sssaaaaaa(__r3, __r2, __r1, __r3, __r2, __r1, __u3, __u2, __u1); \
+        (r0) = __r0; (r1) = __r1; (r2) = __r2; (r3) = __r3;                  \
+    } while (0)
+
+/* division of nh B + nl by d, with B/2 <= d < B, nh < d and di = n_preinvert_limb_prenorm(d) */
 #define udiv_qrnnd_preinv(q, r, nh, nl, d, di) \
   do { \
-    ulong _n2, _n10, _nmask, _nadj, _q1; \
-    ulong _xh, _xl; \
-    _n2 = (nh); \
-    _n10 = (nl); \
-    _nmask = (slong) (_n10) >> (FLINT_BITS - 1); \
-    _nadj = _n10 + (_nmask & (d)); \
-    umul_ppmm(_xh, _xl, di, _n2 - _nmask); \
-    add_ssaaaa(_xh, _xl, _xh, _xl, _n2, _nadj); \
-    _q1 = ~_xh; \
-    umul_ppmm(_xh, _xl, _q1, d); \
-    add_ssaaaa(_xh, _xl, _xh, _xl, nh, nl); \
-    _xh -= (d); /* xh = 0 or -1 */ \
-    (r) = _xl + ((d) & _xh); \
-    (q) = _xh - _q1; \
+    const ulong _nh = (nh), _nl = (nl), _d = (d); \
+    ulong _qh, _ql, _r, _mask; \
+    umul_ppmm(_qh, _ql, _nh, (di)); \
+    add_ssaaaa(_qh, _ql, _qh, _ql, _nh + 1, _nl); \
+    _r = _nl - _qh * _d; \
+    _mask = -(ulong) (_r > _ql); \
+    _qh += _mask; \
+    _r += _mask & _d; \
+    if (FLINT_UNLIKELY(_r >= _d)) \
+    { \
+      _r -= _d; \
+      _qh++; \
+    } \
+    (r) = _r; \
+    (q) = _qh; \
   } while (0)
 
 #ifdef __cplusplus

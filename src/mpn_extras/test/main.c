@@ -38,17 +38,27 @@
 #include "t-fmmamod_precond_matrix.c"
 #include "t-fmmamod_preinvn.c"
 #include "t-fmms1.c"
-#include "t-gcd_full.c"
+#include "t-gcd.c"
+#include "t-gcd_vec.c"
+#include "t-gcdext.c"
+#include "t-hgcd.c"
+#include "t-mpz_gcd.c"
 #include "t-mod_preinvn.c"
 #include "t-mul.c"
 #include "t-mul_n.c"
+#include "t-mul_shared.c"
 #include "t-mul_complex.c"
+#include "t-mullow_complex.c"
+#include "t-mulmid_complex.c"
 #include "t-mul_toom22.c"
 #include "t-mullow_n.c"
+#include "t-divhigh.c"
+#include "t-mulhigh.c"
+#include "t-sqrthigh.c"
 #include "t-mulhigh_n.c"
 #include "t-mulhigh_n_tab.c"
 #include "t-mulhigh_n_recursive.c"
-#include "t-mulhigh_normalised.c"
+#include "t-mulhigh_n_normalised.c"
 #include "t-mulmid.c"
 #include "t-mulmid_n.c"
 #include "t-mulmod_2expp1.c"
@@ -60,8 +70,8 @@
 #include "t-remove_2exp.c"
 #include "t-remove_power.c"
 #include "t-sqr.c"
-#include "t-sqrhigh.c"
-#include "t-sqrhigh_normalised.c"
+#include "t-sqrhigh_n.c"
+#include "t-sqrhigh_n_normalised.c"
 
 /* Array of test functions ***************************************************/
 
@@ -94,17 +104,29 @@ test_struct tests[] =
     TEST_FUNCTION(flint_mpn_fmmamod_precond_matrix),
     TEST_FUNCTION(flint_mpn_fmmamod_preinvn),
     TEST_FUNCTION(flint_mpn_fmms1),
-    TEST_FUNCTION(flint_mpn_gcd_full),
+    TEST_FUNCTION(flint_mpn_gcd),
+    TEST_FUNCTION(_flint_mpn_gcd_inplace),
+    TEST_FUNCTION(flint_mpn_gcd_vec),
+    TEST_FUNCTION(flint_mpn_gcdext),
+    TEST_FUNCTION(_flint_mpn_gcdext_inplace),
+    TEST_FUNCTION(flint_mpn_hgcd),
+    TEST_FUNCTION(flint_mpz_gcd),
     TEST_FUNCTION(flint_mpn_mod_preinvn),
     TEST_FUNCTION(flint_mpn_mul),
+    TEST_FUNCTION(flint_mpn_mul_shared),
     TEST_FUNCTION(flint_mpn_mul_n),
     TEST_FUNCTION(flint_mpn_mul_complex),
+    TEST_FUNCTION(flint_mpn_mullow_complex),
+    TEST_FUNCTION(flint_mpn_mulmid_complex),
     TEST_FUNCTION(flint_mpn_mul_toom22),
     TEST_FUNCTION(flint_mpn_mullow_n),
     TEST_FUNCTION(flint_mpn_mulhigh_n_tab),
+    TEST_FUNCTION(flint_mpn_divhigh),
+    TEST_FUNCTION(flint_mpn_mulhigh),
+    TEST_FUNCTION(flint_mpn_sqrthigh),
     TEST_FUNCTION(flint_mpn_mulhigh_n),
     TEST_FUNCTION(flint_mpn_mulhigh_n_recursive),
-    TEST_FUNCTION(flint_mpn_mulhigh_normalised),
+    TEST_FUNCTION(flint_mpn_mulhigh_n_normalised),
     TEST_FUNCTION(flint_mpn_mulmid),
     TEST_FUNCTION(flint_mpn_mulmid_n),
     TEST_FUNCTION(flint_mpn_mulmod_2expp1),
@@ -116,8 +138,8 @@ test_struct tests[] =
     TEST_FUNCTION(flint_mpn_remove_2exp),
     TEST_FUNCTION(flint_mpn_remove_power),
     TEST_FUNCTION(flint_mpn_sqr),
-    TEST_FUNCTION(flint_mpn_sqrhigh),
-    TEST_FUNCTION(flint_mpn_sqrhigh_normalised)
+    TEST_FUNCTION(flint_mpn_sqrhigh_n),
+    TEST_FUNCTION(flint_mpn_sqrhigh_n_normalised)
 };
 
 /* main function *************************************************************/

@@ -84,6 +84,13 @@ _gr_mpoly_ctx_gen_name(char ** name, slong i, gr_ctx_t ctx)
     if (i < 0 || i >= GR_MPOLY_NVARS(ctx))
         return GR_DOMAIN;
 
+    if (GR_MPOLY_VARS(ctx) == NULL)
+    {
+        * name = flint_malloc(22);
+        flint_sprintf(* name, "x%wd", i + 1);
+        return GR_SUCCESS;
+    }
+
     char * var = GR_MPOLY_VARS(ctx)[i];
     size_t len = strlen(var);
     * name = flint_malloc(len + 1);
@@ -125,6 +132,12 @@ gr_mpoly_ctx_is_field(gr_mpoly_ctx_t ctx)
         return gr_ctx_is_field(GR_MPOLY_CCTX(ctx));
     else
         return T_FALSE;
+}
+
+static truth_t
+gr_mpoly_ctx_is_finite_characteristic(gr_ctx_t ctx)
+{
+    return gr_ctx_is_finite_characteristic(GR_MPOLY_CCTX(ctx));
 }
 
 static truth_t
@@ -334,6 +347,7 @@ gr_method_tab_input _gr_mpoly_methods_input[] =
     {GR_METHOD_CTX_IS_INTEGRAL_DOMAIN,  (gr_funcptr) gr_mpoly_ctx_is_integral_domain},
     {GR_METHOD_CTX_IS_FIELD,            (gr_funcptr) gr_mpoly_ctx_is_field},
     {GR_METHOD_CTX_IS_THREADSAFE,       (gr_funcptr) gr_mpoly_ctx_is_threadsafe},
+    {GR_METHOD_CTX_IS_FINITE_CHARACTERISTIC,     (gr_funcptr) gr_mpoly_ctx_is_finite_characteristic},
     {GR_METHOD_CTX_IS_RATIONAL_VECTOR_SPACE,     (gr_funcptr) gr_mpoly_ctx_is_rational_vector_space},
     {GR_METHOD_CTX_IS_REAL_VECTOR_SPACE,     (gr_funcptr) gr_mpoly_ctx_is_real_vector_space},
     {GR_METHOD_CTX_IS_COMPLEX_VECTOR_SPACE,     (gr_funcptr) gr_mpoly_ctx_is_complex_vector_space},

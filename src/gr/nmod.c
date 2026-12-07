@@ -252,28 +252,40 @@ _gr_nmod_set_other(ulong * res, gr_ptr v, gr_ctx_t v_ctx, const gr_ctx_t ctx)
 {
     if (v_ctx->which_ring == GR_CTX_NMOD)
     {
-        if (NMOD_CTX(ctx).n != NMOD_CTX(v_ctx).n)
+        if (NMOD_CTX(v_ctx).n == NMOD_CTX(ctx).n)
+            res[0] = *((ulong *) v);
+        else if (NMOD_CTX(v_ctx).n % NMOD_CTX(ctx).n == 0)
+            NMOD_RED(res[0], *((ulong *) v), NMOD_CTX(ctx));
+        else
             return GR_DOMAIN;
 
-        *res = *((ulong *) v);
         return GR_SUCCESS;
     }
 
     if (v_ctx->which_ring == GR_CTX_NMOD_REDC || v_ctx->which_ring == GR_CTX_NMOD_REDC_FAST)
     {
-        if (NMOD_CTX(ctx).n != GR_NMOD_REDC_N(v_ctx))
+        if (GR_NMOD_REDC_N(v_ctx) == NMOD_CTX(ctx).n)
+            res[0] = nmod_redc_get_nmod(((ulong *) v)[0], GR_NMOD_REDC_CTX(v_ctx));
+        else if (GR_NMOD_REDC_N(v_ctx) % NMOD_CTX(ctx).n == 0)
+        {
+            res[0] = nmod_redc_get_nmod(((ulong *) v)[0], GR_NMOD_REDC_CTX(v_ctx));
+            NMOD_RED(res[0], res[0], NMOD_CTX(ctx));
+        }
+        else
             return GR_DOMAIN;
 
-        res[0] = nmod_redc_get_nmod(((ulong *) v)[0], GR_NMOD_REDC_CTX(v_ctx));
         return GR_SUCCESS;
     }
 
     if (v_ctx->which_ring == GR_CTX_FMPZ_MOD)
     {
-        if (!fmpz_equal_ui(FMPZ_MOD_CTX(v_ctx)->n, NMOD_CTX(ctx).n))
+        if (fmpz_equal_ui(FMPZ_MOD_CTX(v_ctx)->n, NMOD_CTX(ctx).n))
+            res[0] = fmpz_get_ui(v);
+        else if (fmpz_fdiv_ui(FMPZ_MOD_CTX(v_ctx)->n, NMOD_CTX(ctx).n) == 0)
+            res[0] = fmpz_get_nmod(v, NMOD_CTX(ctx));
+        else
             return GR_DOMAIN;
 
-        res[0] = fmpz_get_ui(v);
         return GR_SUCCESS;
     }
 
@@ -597,19 +609,15 @@ _gr_nmod_sqrt(ulong * res, const ulong * x, gr_ctx_t ctx)
     if (gr_ctx_is_field(ctx) != T_TRUE)
         return GR_UNABLE;
 
-    res[0] = n_sqrtmod(x[0], NMOD_CTX(ctx).n);
-
-    if (res[0] == 0)
-        return GR_DOMAIN;
-    else
+    if (nmod_sqrt(res, x[0], NMOD_CTX(ctx)))
         return GR_SUCCESS;
+    else
+        return GR_DOMAIN;
 }
 
 static truth_t
 _gr_nmod_is_square(const ulong * x, gr_ctx_t ctx)
 {
-    ulong y;
-
     if (x[0] <= 1)
         return T_TRUE;
 
@@ -617,12 +625,9 @@ _gr_nmod_is_square(const ulong * x, gr_ctx_t ctx)
     if (gr_ctx_is_field(ctx) != T_TRUE)
         return T_UNKNOWN;
 
-    y = n_sqrtmod(x[0], NMOD_CTX(ctx).n);
-
-    if (y == 0)
-        return T_FALSE;
-    else
-        return T_TRUE;
+    /* the modulus is an odd prime, and the Jacobi symbol is cheaper
+       than computing a square root */
+    return (n_jacobi_unsigned(x[0], NMOD_CTX(ctx).n) == 1) ? T_TRUE : T_FALSE;
 }
 
 static int
@@ -759,12 +764,7 @@ _gr_nmod_vec_sub(ulong * res, const ulong * vec1, const ulong * vec2, slong len,
 static int
 _gr_nmod_vec_mul(ulong * res, const ulong * vec1, const ulong * vec2, slong len, gr_ctx_t ctx)
 {
-    slong i;
-    nmod_t mod = NMOD_CTX(ctx);
-
-    for (i = 0; i < len; i++)
-        res[i] = nmod_mul(vec1[i], vec2[i], mod);
-
+    _nmod_vec_mul(res, vec1, vec2, len, NMOD_CTX(ctx));
     return GR_SUCCESS;
 }
 
@@ -919,6 +919,13 @@ _gr_nmod_vec_product(ulong * res, const ulong * vec, slong len, gr_ctx_t ctx)
 
             for (i = 2; i < len; i++)
                 p = _nmod_mul_fullword(p, vec[i], mod);
+        }
+        else if (NMOD_IS_HALFLIMB(mod))
+        {
+            p = _nmod_mul_halflimb(vec[0], vec[1], mod);
+
+            for (i = 2; i < len; i++)
+                p = _nmod_mul_halflimb(p, vec[i], mod);
         }
         else
         {
@@ -1186,7 +1193,7 @@ _gr_nmod_poly_divrem_preinv(nn_ptr Q, nn_ptr R, nn_srcptr A, slong lenA,
     }
     else if (NMOD_BITS(mod) < FLINT_BITS / 2)
     {
-        ulong ninv = n_barrett_precomp(mod.n);
+        ulong ninv = n_barrett_precomp_preinv(mod.n, mod.ninv);
 
         for (i = lenA - 1; i >= n; i--)
         {
@@ -1742,6 +1749,9 @@ _gr_nmod_mat_mul(gr_mat_t res, const gr_mat_t x, const gr_mat_t y, gr_ctx_t ctx)
     nmod_mat_t R, X, Y;
     nmod_mat_struct *XX, *YY;
 
+    if (x->c != y->r || res->r != x->r || res->c != y->c)
+        return GR_DOMAIN;
+
     R->entries = res->entries;
     R->r = res->r;
     R->c = res->c;
@@ -1795,6 +1805,26 @@ _gr_nmod_mat_charpoly(gr_ptr res, const gr_mat_t mat, gr_ctx_t ctx)
         return GR_SUCCESS;
 
     return _gr_mat_charpoly_berkowitz(res, mat, ctx);
+}
+
+/* nmod_mat_det uses elimination: LU decomposition for a prime modulus,
+   the Howell form otherwise */
+static int
+_gr_nmod_mat_det(ulong * res, const gr_mat_t mat, gr_ctx_t ctx)
+{
+    nmod_mat_t A;
+
+    if (mat->r != mat->c)
+        return GR_DOMAIN;
+
+    A->entries = mat->entries;
+    A->r = mat->r;
+    A->c = mat->c;
+    A->stride = mat->stride;
+    A->mod = NMOD_CTX(ctx);
+
+    res[0] = nmod_mat_det(A);
+    return GR_SUCCESS;
 }
 
 int __gr_nmod_methods_initialized = 0;
@@ -1922,6 +1952,7 @@ gr_method_tab_input __gr_nmod_methods_input[] =
     {GR_METHOD_POLY_FACTOR,     (gr_funcptr) _gr_poly_factor_finite_field_method},
     {GR_METHOD_MAT_MUL,         (gr_funcptr) _gr_nmod_mat_mul},
     {GR_METHOD_MAT_CHARPOLY,     (gr_funcptr) _gr_nmod_mat_charpoly},
+    {GR_METHOD_MAT_DET,         (gr_funcptr) _gr_nmod_mat_det},
 
     {0,                         (gr_funcptr) NULL},
 };

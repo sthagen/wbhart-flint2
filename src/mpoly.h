@@ -1023,9 +1023,6 @@ void mpoly_compose_mat_fill_column(fmpz_mat_t M, const ulong * Cexp,
 void mpoly_get_cmpmask(ulong * cmpmask, slong N, flint_bitcnt_t bits,
                                                        const mpoly_ctx_t mctx);
 
-void mpoly_get_ovfmask(ulong * ovfmask, slong N, flint_bitcnt_t bits,
-                                                       const mpoly_ctx_t mctx);
-
 int mpoly_monomials_cmp(const ulong * Aexps, flint_bitcnt_t Abits,
                                   const ulong * Bexps, flint_bitcnt_t Bbits,
                                          slong length, const mpoly_ctx_t mctx);
@@ -1289,6 +1286,24 @@ void mpoly_from_mpolyl_perm_inflate(
 #define MPOLY_GCD_USE_ALL     31
 
 void mpoly_gcd_info_init(mpoly_gcd_info_t Iv, slong nvars);
+
+/* Kronecker substitution for resultants *************************************/
+
+void mpoly_resultant_kronecker_init(mpoly_resultant_kronecker_t K, slong nvars);
+
+void mpoly_resultant_kronecker_clear(mpoly_resultant_kronecker_t K);
+
+int mpoly_resultant_kronecker_set(mpoly_resultant_kronecker_t K,
+                   const ulong * Aexps, slong Alen, flint_bitcnt_t Abits,
+                   const ulong * Bexps, slong Blen, flint_bitcnt_t Bbits,
+                   slong var, double max_points, const mpoly_ctx_t mctx);
+
+void mpoly_resultant_kronecker_pack(slong * ey, slong * et,
+                   const ulong * exps, slong len, flint_bitcnt_t bits, int B,
+                   const mpoly_resultant_kronecker_t K, const mpoly_ctx_t mctx);
+
+void mpoly_resultant_kronecker_unpack(ulong * exp, ulong t,
+                   const mpoly_resultant_kronecker_t K, const mpoly_ctx_t mctx);
 
 void mpoly_gcd_info_clear(mpoly_gcd_info_t Iv);
 

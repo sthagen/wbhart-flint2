@@ -759,9 +759,16 @@ FLINT_FORCE_INLINE vec4n vec4n_addmod(vec4n a, vec4n b, vec4n n)
 #endif
 }
 
+/* the products of the low 32 bits of the lanes, as unsigned 64-bit integers
+ * (vec4n_mul) or as signed ones, modulo 2^64 (vec4n_mul_signed); AVX2 only */
 FLINT_FORCE_INLINE vec4n vec4n_mul(vec4n u, vec4n v)
 {
     return _mm256_mul_epu32(u, v);
+}
+
+FLINT_FORCE_INLINE vec4n vec4n_mul_signed(vec4n u, vec4n v)
+{
+    return _mm256_mul_epi32(u, v);
 }
 
 // compilers accept non-(compile-time-)constant b with srli
@@ -774,6 +781,28 @@ FLINT_FORCE_INLINE vec4n vec4n_bit_shift_right(vec4n a, ulong b) {
 
 FLINT_FORCE_INLINE vec4n vec4n_bit_and(vec4n a, vec4n b) {
     return _mm256_and_si256(a, b);
+}
+
+FLINT_FORCE_INLINE vec4n vec4n_bit_or(vec4n a, vec4n b) {
+    return _mm256_or_si256(a, b);
+}
+
+FLINT_FORCE_INLINE vec4n vec4n_bit_shift_left(vec4n a, ulong b) {
+    return _mm256_slli_epi64(a, b);
+}
+
+FLINT_FORCE_INLINE vec4n vec4n_load_aligned(const ulong* a) {
+    return _mm256_load_si256((const __m256i*) a);
+}
+
+FLINT_FORCE_INLINE void vec4n_store_aligned(ulong* z, vec4n a) {
+    _mm256_store_si256((__m256i*) z, a);
+}
+
+/* return {b[3], a[0], a[1], a[2]}: the lanes of a moved up by one, the
+   top lane of b entering at the bottom */
+FLINT_FORCE_INLINE vec4n vec4n_shift_lanes_up(vec4n a, vec4n b) {
+    return _mm256_alignr_epi8(a, _mm256_permute2x128_si256(b, a, 0x21), 8);
 }
 
 FLINT_FORCE_INLINE vec4d vec4n_convert_limited_vec4d(vec4n a) {
@@ -874,6 +903,14 @@ FLINT_FORCE_INLINE vec8d _vec8i32_convert_vec8d(__m256i a)
     q_error = 1/2 exactly, and avoids vroundpd, which is 2 uops with 8 cycles
     latency on Intel cores since Skylake (but 1 uop, 3 cycles on Zen 2-5).
 
+    The requirement |a*b| <= 2^51 is not checked, and violating it does not
+    give a rounding error but something else: for a*b > 2^51 the result is
+    an integer that may be off by more than 1/2 (the spacing of the doubles
+    near R + a*b is 2 or more), and for a*b < -2^51 it may not be an integer
+    at all (the spacing near R + a*b is 1/2 or less). With native rounding
+    there is no such requirement, so a caller exceeding it goes unnoticed
+    on the targets that use native rounding (see mulmod_fast below).
+
     FLINT_ROUND_MUL_USE_ROUND / FLINT_ROUND_MUL_USE_MAGIC force either
     choice, for testing and profiling.
 */
@@ -897,7 +934,15 @@ FLINT_FORCE_INLINE vec4d vec4d_round_mul(vec4d a, vec4d b) {
 }
 #endif
 
-/* reduce_pm1no_to_0n(a, n): return a mod n in [0,n) assuming a in (-n,n) */
+/*
+    reduce_pm1no_to_0n(a, n): return a mod n in [0,n) assuming a in (-n,n).
+
+    vec4d_blendv tests the sign bit, so a = -0.0 gives n rather than 0 for
+    vec4d (and vec8d); vec1d, which compares with 0, returns -0.0. This is
+    a known property, kept to save an instruction (a comparison a < 0
+    would fix it). reduce_to_0n inherits it, but only for a = -0.0: in
+    round-to-nearest mode, reduce_to_pm1no returns -0.0 only for a = -0.0.
+*/
 #define DEFINE_IT(V) \
 FLINT_FORCE_INLINE V V##_reduce_pm1no_to_0n(V a, V n) { \
     return V##_blendv(a, V##_add(a, n), a); \
@@ -906,7 +951,22 @@ DEFINE_IT(vec1d)
 DEFINE_IT(vec4d)
 #undef DEFINE_IT
 
-/* reduce_to_pm1n(a, n, ninv): return a mod n in [-n,n] */
+/*
+    reduce_to_pm1n(a, n, ninv): return a mod n in [-n,n], for |a| < 2^53
+    and, when round_mul uses the magic constant, |a*ninv| <= 2^51 (about
+    |a| <= 2^51*n). The second condition follows from the first for n >= 4;
+    for n <= 3 and |a| close to 2^53 the result can be wrong (for negative
+    a not even an integer). The same applies to reduce_to_pm1no and
+    reduce_to_0n.
+
+    [-n, n] is the documented range, used in the bound analyses of the
+    transforms. The result is a - q*n with q the nearest integer to a
+    computed a*ninv, whose relative error is at most 2^-52 (ninv, and the
+    rounding of mul(a, ninv) on the native-rounding path), so in fact
+    |result| <= n/2 + 2^-52*|a| <= n/2 + 2 for |a| < 2^53. The truncated
+    inverse transform relies on this tighter range, see the end of
+    mulmod_satisfies_bounds.c.
+*/
 #define DEFINE_IT(V) \
 FLINT_FORCE_INLINE V V##_reduce_to_pm1n(V a, V n, V ninv) { \
     return V##_fnmadd(V##_round_mul(a, ninv), n, a); \
@@ -915,7 +975,7 @@ DEFINE_IT(vec1d)
 DEFINE_IT(vec4d)
 #undef DEFINE_IT
 
-/* reduce_to_pm1n(a, n, ninv): return a mod n in (-n,n) */
+/* reduce_to_pm1no(a, n, ninv): return a mod n in (-n,n), see reduce_to_pm1n */
 #define DEFINE_IT(V) \
 FLINT_FORCE_INLINE V V##_reduce_to_pm1no(V a, V n, V ninv) { \
     return V##_fnmadd(V##_round_mul(a, ninv), n, a); \
@@ -925,7 +985,8 @@ DEFINE_IT(vec4d)
 #undef DEFINE_IT
 
 
-/* reduce_to_0n(a, n, ninv): return a mod n in [0,n) */
+/* reduce_to_0n(a, n, ninv): return a mod n in [0,n), with the assumptions
+   of reduce_to_pm1n and the -0.0 caveat of reduce_pm1no_to_0n */
 #define DEFINE_IT(V) \
 FLINT_FORCE_INLINE V V##_reduce_to_0n(V a, V n, V ninv) { \
     return V##_reduce_pm1no_to_0n(V##_reduce_to_pm1no(a, n, ninv), n); \
@@ -951,6 +1012,19 @@ DEFINE_IT(vec4d)
      Products a*b in the range (-2*n^2, 2*n^2) are reduced to the range (-9/8*n, 9/8*n).
      Products a*b in the range (-4*n^2, 4*n^2) are reduced to the range (-7/4*n, 7/4*n).
     floating point round mode is always assumed to be set to nearest
+
+    These are the documented ranges, proven in mulmod_satisfies_bounds.c
+    and used in the bound analyses of the transforms. The result is
+    a*b - q*n with q the nearest integer to a computed h*ninv, h = mul(a, b),
+    whose error relative to a*b/n is at most 3*2^-53 (rounding of h, error
+    of ninv, rounding of mul(h, ninv)), so independently of the above
+     |result| <= n/2 + 3*2^-53*|a*b|      for |a*b| < 2^103.
+    In particular products larger than 4*n^2 still give a correct
+    representative, only a larger one. The bound is close to n/2 when
+    |a*b| is far below 2^53*n, e.g. when one operand is a twiddle factor
+    in (-n/2, n/2) and the other is small.
+    The truncated inverse transform relies on this tighter range, see the
+    end of mulmod_satisfies_bounds.c.
 */
 #define DEFINE_IT(V) \
 FLINT_FORCE_INLINE V V##_mulmod(V a, V b, V n, V ninv) { \
@@ -971,7 +1045,28 @@ DEFINE_IT(vec1d)
 DEFINE_IT(vec4d)
 #undef DEFINE_IT
 
-/* same as mulmod but requires |a*b| <= 2^51*n, i.e. |a*b| < 2*n^2 for n < 2^50 */
+/*
+    mulmod_fast(a, b, n, ninv): same as mulmod, with round_mul for the quotient.
+
+    Requires |a*b| <= 2^51*n, which for n < 2^50 is implied by |a*b| < 2*n^2
+    (this is how the callers state it). Under this condition the
+    result is a*b mod n in (-n, n), as for mulmod, assuming
+    fft_small_mulmod_satisfies_bounds(n) (the quotient is computed at
+    least as accurately as in mulmod), and |result| <= n/2 + 2^-52*|a*b|
+    on the magic-constant path (n/2 + 3*2^-53*|a*b| on the native path).
+
+    Unlike for mulmod, larger products are not allowed.
+    With the magic constant (FLINT_FFT_SMALL_ROUND_USE_NATIVE 0, set for the
+    Intel targets in their flint-mparam.h) a violation is silent: for
+    a*b > 2^51*n the result is still a correct representative, possibly
+    outside (-n, n), but for a*b < -2^51*n it may not be an integer, that is,
+    it is wrong (for instance mulmod_fast(-(3n - 1), n - 1) with
+    n = 1086317488242689).
+    With native rounding (other x86-64 targets, ARM) mulmod_fast is exactly
+    mulmod, so a caller violating the requirement goes unnoticed there;
+    defining FLINT_ROUND_MUL_USE_MAGIC forces the magic constant on any
+    x86-64 target, for testing.
+*/
 #define DEFINE_IT(V) \
 FLINT_FORCE_INLINE V V##_mulmod_fast(V a, V b, V n, V ninv) { \
     V h = V##_mul(a, b); \
@@ -1338,6 +1433,14 @@ FLINT_FORCE_INLINE vec8dz vec8dz_fmadd(vec8dz a, vec8dz b, vec8dz c) {
 
 FLINT_FORCE_INLINE vec8dz vec8dz_fnmadd(vec8dz a, vec8dz b, vec8dz c) {
     return _mm512_fnmadd_pd(a, b, c);
+}
+
+FLINT_FORCE_INLINE vec8dz vec8dz_fmsub(vec8dz a, vec8dz b, vec8dz c) {
+    return _mm512_fmsub_pd(a, b, c);
+}
+
+FLINT_FORCE_INLINE vec8dz vec8dz_fnmsub(vec8dz a, vec8dz b, vec8dz c) {
+    return _mm512_fnmsub_pd(a, b, c);
 }
 
 FLINT_FORCE_INLINE vec8dz vec8dz_floor(vec8dz a) {
@@ -1860,7 +1963,8 @@ FLINT_FORCE_INLINE vec2d vec2d_reduce_to_0n(vec2d a, vec2d n, vec2d ninv) {
 }
 
 
-/* mulmod(a, b, n, ninv): return a*b mod n in [-n,n] with assumptions */
+/* mulmod(a, b, n, ninv): return a*b mod n,
+   with the ranges and assumptions documented in the AVX2 section */
 #define DEFINE_IT(V) \
 FLINT_FORCE_INLINE V V##_mulmod(V a, V b, V n, V ninv) { \
     V h = V##_mul(a, b); \
@@ -1881,7 +1985,8 @@ DEFINE_IT(vec2d)
 #undef DEFINE_IT
 
 /* mulmod_fast: see the AVX2 section. frintn is cheap on ARM cores, so here it
-   is simply mulmod. */
+   is simply mulmod (the requirement |a*b| <= 2^51*n of mulmod_fast is not
+   needed here, hence not exercised by tests run on ARM). */
 #define DEFINE_IT(V) \
 FLINT_FORCE_INLINE V V##_mulmod_fast(V a, V b, V n, V ninv) { \
     return V##_mulmod(a, b, n, ninv); \
@@ -2380,9 +2485,50 @@ FLINT_FORCE_INLINE vec4n vec4n_permute2_1_3(vec4n a, vec4n b) {
     z3 = vec4n_permute2_1_3(_t1, _t3); \
 }
 
+FLINT_FORCE_INLINE vec2n vec2n_bit_shift_right(vec2n a, ulong b) {
+    return vshlq_u64(a, vdupq_n_s64(-(int64_t) b));
+}
+
+FLINT_FORCE_INLINE vec2n vec2n_bit_shift_left(vec2n a, ulong b) {
+    return vshlq_u64(a, vdupq_n_s64((int64_t) b));
+}
+
+FLINT_FORCE_INLINE vec2n vec2n_bit_or(vec2n a, vec2n b) {
+    return vorrq_u64(a, b);
+}
+
+FLINT_FORCE_INLINE vec4n vec4n_zero(void) {
+    return vec4n_set_n(0);
+}
+
+FLINT_FORCE_INLINE vec4n vec4n_load_aligned(const ulong* a) {
+    return vec4n_load_unaligned(a);
+}
+
+FLINT_FORCE_INLINE void vec4n_store_aligned(ulong* z, vec4n a) {
+    vec4n_store_unaligned(z, a);
+}
+
+FLINT_FORCE_INLINE vec4n vec4n_bit_shift_right(vec4n a, ulong b) {
+    vec4n z = {vec2n_bit_shift_right(a.e1, b), vec2n_bit_shift_right(a.e2, b)};
+    return z;
+}
+
+FLINT_FORCE_INLINE vec4n vec4n_bit_shift_left(vec4n a, ulong b) {
+    vec4n z = {vec2n_bit_shift_left(a.e1, b), vec2n_bit_shift_left(a.e2, b)};
+    return z;
+}
+
+/* return {b[3], a[0], a[1], a[2]} */
+FLINT_FORCE_INLINE vec4n vec4n_shift_lanes_up(vec4n a, vec4n b) {
+    vec4n z = {vextq_u64(b.e2, a.e1, 1), vextq_u64(a.e1, a.e2, 1)};
+    return z;
+}
+
 EXTEND_VEC_DEF2(vec2n, vec4n, _unpacklo)
 EXTEND_VEC_DEF2(vec2n, vec4n, _unpackhi)
 EXTEND_VEC_DEF1(vec2n, vec4n, _bit_shift_right_32)
+EXTEND_VEC_DEF2(vec2n, vec4n, _bit_or)
 EXTEND_VEC_DEF2(vec2n, vec4n, _bit_and)
 EXTEND_VEC_DEF2(vec2n, vec4n, _add)
 EXTEND_VEC_DEF2(vec2n, vec4n, _sub)
@@ -3041,6 +3187,78 @@ FLINT_FORCE_INLINE vec4di vec4d_to_index(vec4d a) {
 FLINT_FORCE_INLINE vec4d vec4d_gather(const double * t, vec4di i) {
     return vec4d_set_d4(t[i.v[0]], t[i.v[1]], t[i.v[2]], t[i.v[3]]);
 }
+
+/*
+    vec4n: four ulong lanes, with the operations used by the radix-2^52
+    shift-and-add loops of mp_real (load/store, add, sub, bitwise and/or,
+    shifts by a common count, lane shift).
+*/
+# if defined(FLINT_MACHINE_VECTORS_GNU_VECTOR_EXTENSIONS)
+typedef ulong vec4n __attribute__((vector_size(4 * sizeof(ulong))));
+#  define VEC4N_LANE(a, i) ((a)[i])
+FLINT_FORCE_INLINE vec4n vec4n_set_n4(ulong a0, ulong a1, ulong a2, ulong a3) {
+    vec4n z = {a0, a1, a2, a3}; return z;
+}
+FLINT_FORCE_INLINE vec4n vec4n_add(vec4n a, vec4n b) { return a + b; }
+FLINT_FORCE_INLINE vec4n vec4n_sub(vec4n a, vec4n b) { return a - b; }
+FLINT_FORCE_INLINE vec4n vec4n_bit_and(vec4n a, vec4n b) { return a & b; }
+FLINT_FORCE_INLINE vec4n vec4n_bit_or(vec4n a, vec4n b) { return a | b; }
+FLINT_FORCE_INLINE vec4n vec4n_bit_shift_right(vec4n a, ulong b) { return a >> b; }
+FLINT_FORCE_INLINE vec4n vec4n_bit_shift_left(vec4n a, ulong b) { return a << b; }
+# else
+typedef struct {ulong v[4];} vec4n;
+#  define VEC4N_LANE(a, i) ((a).v[i])
+FLINT_FORCE_INLINE vec4n vec4n_set_n4(ulong a0, ulong a1, ulong a2, ulong a3) {
+    vec4n z; z.v[0] = a0; z.v[1] = a1; z.v[2] = a2; z.v[3] = a3; return z;
+}
+#  define VEC4N_GEN2(NAME, OP) \
+FLINT_FORCE_INLINE vec4n vec4n_##NAME(vec4n a, vec4n b) { \
+    vec4n z; \
+    z.v[0] = a.v[0] OP b.v[0]; z.v[1] = a.v[1] OP b.v[1]; \
+    z.v[2] = a.v[2] OP b.v[2]; z.v[3] = a.v[3] OP b.v[3]; \
+    return z; \
+}
+#  define VEC4N_GENS(NAME, OP) \
+FLINT_FORCE_INLINE vec4n vec4n_##NAME(vec4n a, ulong b) { \
+    vec4n z; \
+    z.v[0] = a.v[0] OP b; z.v[1] = a.v[1] OP b; \
+    z.v[2] = a.v[2] OP b; z.v[3] = a.v[3] OP b; \
+    return z; \
+}
+VEC4N_GEN2(add, +)
+VEC4N_GEN2(sub, -)
+VEC4N_GEN2(bit_and, &)
+VEC4N_GEN2(bit_or, |)
+VEC4N_GENS(bit_shift_right, >>)
+VEC4N_GENS(bit_shift_left, <<)
+#  undef VEC4N_GEN2
+#  undef VEC4N_GENS
+# endif
+
+FLINT_FORCE_INLINE vec4n vec4n_load_unaligned(const ulong* a) {
+    vec4n z; memcpy(&z, a, sizeof(z)); return z;
+}
+FLINT_FORCE_INLINE vec4n vec4n_load_aligned(const ulong* a) {
+    return vec4n_load_unaligned(a);
+}
+FLINT_FORCE_INLINE void vec4n_store_unaligned(ulong* z, vec4n a) {
+    memcpy(z, &a, sizeof(a));
+}
+FLINT_FORCE_INLINE void vec4n_store_aligned(ulong* z, vec4n a) {
+    vec4n_store_unaligned(z, a);
+}
+FLINT_FORCE_INLINE vec4n vec4n_set_n(ulong a) {
+    return vec4n_set_n4(a, a, a, a);
+}
+FLINT_FORCE_INLINE vec4n vec4n_zero(void) {
+    return vec4n_set_n(0);
+}
+/* return {b[3], a[0], a[1], a[2]} */
+FLINT_FORCE_INLINE vec4n vec4n_shift_lanes_up(vec4n a, vec4n b) {
+    return vec4n_set_n4(VEC4N_LANE(b, 3), VEC4N_LANE(a, 0),
+                        VEC4N_LANE(a, 1), VEC4N_LANE(a, 2));
+}
+# undef VEC4N_LANE
 
 # undef VEC4D_GEN1
 # undef VEC4D_GEN2
